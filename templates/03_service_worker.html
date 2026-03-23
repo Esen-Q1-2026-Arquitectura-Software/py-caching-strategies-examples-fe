@@ -1,0 +1,332 @@
+{% extends "base.html" %}
+{% block title %}1.3 Service Worker Caching — Flask Caching Demo{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 sm:px-6 py-10">
+
+  <!-- ── Header ── -->
+  <div class="mb-10">
+    <p class="text-sky-400 text-sm font-semibold mb-1">Strategy 1.3</p>
+    <h1 class="text-3xl font-extrabold text-slate-50 mb-2">Service Worker Caching</h1>
+    <p class="text-slate-400 leading-relaxed max-w-3xl">
+      A Service Worker is a background script that intercepts <em>all</em> network requests
+      from your page. It sits between the browser and the network and can serve responses
+      from a cache — enabling offline support, instant loads, and fine-grained control over
+      caching strategy per URL pattern.
+    </p>
+    <p class="text-xs text-amber-400 mt-2">
+      ⚠ Service Workers require HTTPS in production. On <code>localhost</code> they work over HTTP.
+      Register the SW below before clicking the strategy demos.
+    </p>
+  </div>
+
+  <div class="grid lg:grid-cols-3 gap-6">
+
+    <!-- ── Column 1: SW control + strategies ── -->
+    <div class="lg:col-span-2 space-y-5">
+
+      <!-- SW Registration -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-widest">
+            Service Worker
+          </h2>
+          <div class="flex items-center gap-2">
+            <span id="sw-dot" class="w-2.5 h-2.5 rounded-full bg-slate-600"></span>
+            <span id="sw-status" class="text-xs text-slate-500">not registered</span>
+          </div>
+        </div>
+        <div class="flex gap-3">
+          <button onclick="registerSW()"
+                  class="bg-sky-700 hover:bg-sky-600 text-white text-sm px-4 py-2 rounded-lg transition-colors">
+            Register SW
+          </button>
+          <button onclick="unregisterSW()"
+                  class="border border-slate-700 hover:bg-slate-800 text-slate-300 text-sm px-4 py-2 rounded-lg transition-colors">
+            Unregister
+          </button>
+          <button onclick="clearSWCache()"
+                  class="border border-red-900/60 hover:bg-red-950/40 text-red-400 text-sm px-4 py-2 rounded-lg transition-colors">
+            Clear Cache
+          </button>
+        </div>
+      </div>
+
+      <!-- Strategy 1: Cache First -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <div class="flex items-start justify-between mb-2">
+          <div>
+            <h3 class="text-slate-200 font-semibold">① Cache First</h3>
+            <p class="text-xs text-slate-500 mt-0.5">Best for versioned static assets, app config, fonts</p>
+          </div>
+          <span class="badge bg-sky-900/60 text-sky-300">Static Config</span>
+        </div>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          Serves from cache if available. Only hits the network on a cache miss (first request).
+          After the first fetch, every subsequent request is <strong class="text-slate-200">served instantly</strong> from the SW cache.
+          Notice <code class="text-sky-300">server_time</code> is frozen after the first call.
+        </p>
+        <div class="flex gap-3 mb-3">
+          <button onclick="swFetch('cache-first', '/api/demo/sw-static')"
+                  class="bg-sky-800 hover:bg-sky-700 text-white text-sm px-4 py-2 rounded-lg transition-colors">
+            Fetch (Cache First)
+          </button>
+          <button onclick="swInvalidate('/api/demo/sw-static')"
+                  class="border border-slate-700 hover:bg-slate-800 text-slate-400 text-sm px-3 py-2 rounded-lg transition-colors text-xs">
+            Invalidate Cache
+          </button>
+        </div>
+        <div id="res-cache-first" class="resp-card hidden"></div>
+      </div>
+
+      <!-- Strategy 2: Network First -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <div class="flex items-start justify-between mb-2">
+          <div>
+            <h3 class="text-slate-200 font-semibold">② Network First</h3>
+            <p class="text-xs text-slate-500 mt-0.5">Best for live data that must be fresh; offline fallback</p>
+          </div>
+          <span class="badge bg-yellow-900/60 text-yellow-300">Fresh Data</span>
+        </div>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          Always tries the network first. Falls back to the SW cache only if the network fails (simulating offline).
+          <code class="text-yellow-300">server_time</code> always reflects the latest server response.
+        </p>
+        <div class="flex gap-3 mb-3">
+          <button onclick="swFetch('network-first', '/api/demo/sw-data')"
+                  class="bg-yellow-800 hover:bg-yellow-700 text-white text-sm px-4 py-2 rounded-lg transition-colors">
+            Fetch (Network First)
+          </button>
+        </div>
+        <div id="res-network-first" class="resp-card hidden"></div>
+      </div>
+
+      <!-- Strategy 3: Stale-While-Revalidate -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <div class="flex items-start justify-between mb-2">
+          <div>
+            <h3 class="text-slate-200 font-semibold">③ Stale-While-Revalidate</h3>
+            <p class="text-xs text-slate-500 mt-0.5">Best UX for semi-static feeds, dashboards, listings</p>
+          </div>
+          <span class="badge bg-purple-900/60 text-purple-300">Best UX</span>
+        </div>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          Returns the cached (stale) response <em>immediately</em> while simultaneously fetching a fresh
+          update in the background. On the next request the fresh data is already in the cache.
+          Click <strong>3× in a row</strong> and watch the <code class="text-purple-300">X-SW-Cache-Status</code> change:
+          <span class="text-sky-400">NETWORK</span> → <span class="text-purple-400">STALE</span> → <span class="text-green-400">STALE</span> (already refreshed).
+        </p>
+        <div class="flex gap-3 mb-3">
+          <button onclick="swFetch('swr', '/api/demo/sw-swr')"
+                  class="bg-purple-800 hover:bg-purple-700 text-white text-sm px-4 py-2 rounded-lg transition-colors">
+            Fetch (Stale-While-Revalidate)
+          </button>
+          <button onclick="swInvalidate('/api/demo/sw-swr')"
+                  class="border border-slate-700 hover:bg-slate-800 text-slate-400 text-sm px-3 py-2 rounded-lg transition-colors text-xs">
+            Invalidate Cache
+          </button>
+        </div>
+        <div id="res-swr" class="resp-card hidden"></div>
+      </div>
+    </div>
+
+    <!-- ── Column 2: Log + Code ── -->
+    <div class="space-y-5">
+
+      <!-- SW Log -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-widest">Event Log</h2>
+          <button onclick="clearLog()"
+                  class="text-xs text-slate-600 hover:text-slate-400 transition-colors">clear</button>
+        </div>
+        <div id="sw-log" class="sw-log">
+          <span class="log-info">— Waiting for events. Register the SW first. —</span>
+        </div>
+      </div>
+
+      <!-- Strategy reference card -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h3 class="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-3">
+          5 Core Strategies
+        </h3>
+        <div class="text-xs space-y-2.5">
+          {% set strategies = [
+            ("Cache First",  "sky",    "Static assets, fonts, versioned bundles"),
+            ("Network First","yellow", "Live data, user-specific content"),
+            ("Stale-While-Revalidate","purple","Feeds, dashboards, semi-static content"),
+            ("Cache Only",   "green",  "Pre-cached offline shell"),
+            ("Network Only", "red",    "Analytics, payments, auth"),
+          ] %}
+          {% for name, color, use in strategies %}
+          <div class="flex gap-2 items-start">
+            <span class="text-{{ color }}-400 w-44 shrink-0">{{ name }}</span>
+            <span class="text-slate-500">{{ use }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- sw.js Code -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h3 class="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-3">
+          sw.js (core)
+        </h3>
+        <pre><code class="language-javascript">// sw.js
+self.addEventListener('fetch', event => {
+  const { pathname } = new URL(event.request.url);
+
+  if (pathname === '/api/config') {
+    event.respondWith(cacheFirst(event.request));
+  } else if (pathname.startsWith('/api/data')) {
+    event.respondWith(networkFirst(event.request));
+  }
+});
+
+async function staleWhileRevalidate(req) {
+  const cache  = await caches.open('v1');
+  const cached = await cache.match(req);
+
+  // Always update cache in background
+  const fresh = fetch(req).then(r => {
+    cache.put(req, r.clone());
+    return r;
+  });
+
+  return cached || fresh; // return stale or wait
+}
+
+// TIP: version cache names ('v1' → 'v2') on deploy
+// to avoid serving stale assets from old caches.</code></pre>
+      </div>
+
+      <!-- 1% Tip -->
+      <div class="bg-sky-950/40 border border-sky-900/50 rounded-xl p-4">
+        <h4 class="text-sky-300 text-sm font-semibold mb-2">⚡ 1% Tip</h4>
+        <p class="text-xs text-slate-400 leading-relaxed">
+          <strong class="text-slate-200">Always version your cache names.</strong>
+          If you deploy a new SW without incrementing <code class="text-sky-300">CACHE_NAME</code>,
+          old cached assets persist and users see stale content.
+          Use <code>"cache-v2"</code>, <code>"cache-v3"</code>, etc.
+        </p>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // ── Service Worker Registration ────────────────────────────────
+  async function registerSW() {
+    if (!('serviceWorker' in navigator)) {
+      log('❌ Service Workers not supported in this browser.', 'log-info');
+      return;
+    }
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      log(`✓ SW registered (scope: ${reg.scope})`, 'log-hit');
+      updateStatus();
+    } catch (err) {
+      log(`✗ Registration failed: ${err.message}`, 'log-miss');
+    }
+  }
+
+  async function unregisterSW() {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    for (const reg of regs) await reg.unregister();
+    log('SW unregistered. All caches preserved.', 'log-info');
+    updateStatus();
+  }
+
+  async function clearSWCache() {
+    const keys = await caches.keys();
+    for (const k of keys) { await caches.delete(k); }
+    log('All SW caches cleared.', 'log-info');
+  }
+
+  async function updateStatus() {
+    const reg = await navigator.serviceWorker.getRegistration('/');
+    const dot = document.getElementById('sw-dot');
+    const txt = document.getElementById('sw-status');
+    if (reg && reg.active) {
+      dot.className = 'w-2.5 h-2.5 rounded-full bg-green-400';
+      txt.textContent = 'active';
+      txt.className = 'text-xs text-green-400';
+    } else if (reg) {
+      dot.className = 'w-2.5 h-2.5 rounded-full bg-yellow-400 animate-pulse';
+      txt.textContent = 'installing / waiting';
+      txt.className = 'text-xs text-yellow-400';
+    } else {
+      dot.className = 'w-2.5 h-2.5 rounded-full bg-slate-600';
+      txt.textContent = 'not registered';
+      txt.className = 'text-xs text-slate-500';
+    }
+  }
+
+  // ── Fetch helpers ──────────────────────────────────────────────
+  const statusLabels = {
+    'CACHE_HIT':      { cls: 'tag-hit',   text: '⚡ Cache HIT'      },
+    'CACHE_MISS':     { cls: 'tag-miss',  text: '🌐 Cache MISS (stored)' },
+    'NETWORK':        { cls: 'tag-net',   text: '🌐 Network'         },
+    'STALE':          { cls: 'tag-stale', text: '⏱ Stale (+ bg refresh)' },
+    'CACHE_FALLBACK': { cls: 'tag-stale', text: '📦 Cache Fallback (offline)' },
+  };
+
+  async function swFetch(panelId, url) {
+    const t0 = performance.now();
+    const resp = await fetch(url);
+    const ms   = Math.round(performance.now() - t0);
+    const swStatus = resp.headers.get('X-SW-Cache-Status') || 'BYPASS';
+    const data = await resp.json();
+
+    const el = document.getElementById('res-' + panelId);
+    el.classList.remove('hidden');
+
+    const lbl = statusLabels[swStatus] || { cls: 'bg-slate-800 text-slate-400', text: swStatus };
+    el.innerHTML = `
+      <div class="flex items-center justify-between mb-2">
+        <span class="badge ${lbl.cls}">${lbl.text}</span>
+        <span class="text-xs text-slate-500">${ms} ms</span>
+      </div>
+      <pre class="text-xs text-slate-200 whitespace-pre-wrap">${JSON.stringify(data, null, 2)}</pre>
+    `;
+
+    const logClass = { 'CACHE_HIT':'log-hit','STALE':'log-stale','NETWORK':'log-net',
+                       'CACHE_MISS':'log-miss','CACHE_FALLBACK':'log-stale' }[swStatus] || 'log-info';
+    log(`${url} → ${swStatus} (${ms} ms)`, logClass);
+  }
+
+  async function swInvalidate(url) {
+    const keys = await caches.keys();
+    for (const k of keys) {
+      const cache = await caches.open(k);
+      const deleted = await cache.delete(url);
+      if (deleted) log(`Cache entry deleted: ${url}`, 'log-info');
+    }
+  }
+
+  // ── Log ───────────────────────────────────────────────────────
+  function log(msg, cls = 'log-info') {
+    const logEl = document.getElementById('sw-log');
+    const ts = new Date().toLocaleTimeString('en', { hour12: false });
+    const line = document.createElement('div');
+    line.className = cls;
+    line.textContent = `[${ts}] ${msg}`;
+    logEl.appendChild(line);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function clearLog() {
+    document.getElementById('sw-log').innerHTML =
+      '<span class="log-info">— Log cleared —</span>';
+  }
+
+  // ── Init ──────────────────────────────────────────────────────
+  window.addEventListener('load', () => {
+    updateStatus();
+    // Listen for SW controller change (new SW activated)
+    navigator.serviceWorker.addEventListener('controllerchange', updateStatus);
+  });
+</script>
+{% endblock %}

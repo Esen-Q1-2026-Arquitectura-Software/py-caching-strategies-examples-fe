@@ -1,0 +1,285 @@
+{% extends "base.html" %}
+{% block title %}1.4 HTML Caching Strategies — Flask Caching Demo{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 sm:px-6 py-10">
+
+  <!-- ── Header ── -->
+  <div class="mb-10">
+    <p class="text-emerald-400 text-sm font-semibold mb-1">Strategy 1.4</p>
+    <h1 class="text-3xl font-extrabold text-slate-50 mb-2">HTML Caching Strategies</h1>
+    <p class="text-slate-400 leading-relaxed max-w-3xl">
+      HTML pages are often assumed to always be dynamic — a costly mistake.
+      Pages that are the same for all users can be cached at the browser and CDN level with
+      <code class="text-emerald-300">Cache-Control</code>.
+      Components that take long to render can be cached independently as <em>fragments</em>
+      using Flask-Caching's <code class="text-emerald-300">@cache.memoize()</code>.
+    </p>
+  </div>
+
+  <!-- ── Four strategies overview ── -->
+  <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-8">
+    {% set strats = [
+      ("Static HTML", "Pre-render at build time. 100% from CDN. Zero server cost.", "blue"),
+      ("Fragment Caching", "Cache expensive rendered sections (nav, sidebar) independently.", "emerald"),
+      ("Edge-Side Includes", "CDN assembles page from cached fragments using ESI tags.", "purple"),
+      ("Cache-Control on HTML", "Set Cache-Control on HTML responses just like any other resource.", "amber"),
+    ] %}
+    {% for title, desc, color in strats %}
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+      <p class="text-{{ color }}-400 text-xs font-semibold uppercase tracking-wider mb-1">{{ title }}</p>
+      <p class="text-xs text-slate-400 leading-relaxed">{{ desc }}</p>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="grid lg:grid-cols-2 gap-8">
+
+    <!-- ── Left column: demos ── -->
+    <div class="space-y-5">
+
+      <!-- Demo 1: Cached HTML page -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-2">Demo A — Cached HTML Response</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          The link below opens an article page served with
+          <code class="text-emerald-300">Cache-Control: public, max-age=30, stale-while-revalidate=10</code>.
+          Open it, note the <strong class="text-slate-200">Rendered At</strong> timestamp, then
+          reload within 30 s. The browser serves the entire HTML from cache — the timestamp
+          will not change and no request reaches Flask.
+        </p>
+
+        <div class="flex flex-wrap gap-3 mb-4">
+          <a href="/demo/html-caching/article/understanding-html-caching"
+             target="_blank"
+             class="inline-flex items-center gap-2 bg-emerald-800 hover:bg-emerald-700
+                    text-white text-sm px-4 py-2 rounded-lg transition-colors">
+            Open Cached Article ↗
+          </a>
+          <a href="/demo/html-caching/article/flask-performance-tips"
+             target="_blank"
+             class="inline-flex items-center gap-2 border border-emerald-700/50
+                    hover:bg-emerald-900/30 text-emerald-300 text-sm px-4 py-2
+                    rounded-lg transition-colors">
+            Different Article ↗
+          </a>
+        </div>
+
+        <div class="bg-slate-800 rounded-lg p-3 text-xs text-slate-400 space-y-1">
+          <p><strong class="text-slate-200">What to observe in DevTools (Network tab):</strong></p>
+          <p>1. First open: status <strong class="text-slate-200">200</strong>, Size = actual bytes</p>
+          <p>2. Reload within 30 s: Size = <em class="text-emerald-300">(disk cache)</em> — no request sent</p>
+          <p>3. After 30 s: browser must revalidate (may see 304 or fresh 200)</p>
+        </div>
+      </div>
+
+      <!-- Demo 2: Fragment caching -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-2">Demo B — Template Fragment Caching</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          Each button fetches a page fragment from the server.
+          The server simulates <strong class="text-slate-200">500 ms</strong> render time,
+          but Flask-Caching's <code class="text-emerald-300">@cache.memoize(timeout=60)</code>
+          caches the result. The second click for the same section is
+          <strong class="text-slate-200">instant</strong> — compare the timestamps!
+        </p>
+
+        <div class="flex flex-wrap gap-3 mb-4">
+          <button onclick="loadFragment('navigation')"
+                  class="bg-slate-700 hover:bg-slate-600 text-slate-200 text-sm px-3 py-2 rounded-lg transition-colors">
+            Navigation Fragment
+          </button>
+          <button onclick="loadFragment('sidebar')"
+                  class="bg-slate-700 hover:bg-slate-600 text-slate-200 text-sm px-3 py-2 rounded-lg transition-colors">
+            Sidebar Fragment
+          </button>
+          <button onclick="loadFragment('footer')"
+                  class="bg-slate-700 hover:bg-slate-600 text-slate-200 text-sm px-3 py-2 rounded-lg transition-colors">
+            Footer Fragment
+          </button>
+        </div>
+
+        <!-- Fragment results area -->
+        <div id="fragment-results" class="space-y-1 min-h-[3rem]">
+          <p class="text-slate-600 text-xs italic">Click a fragment to load it...</p>
+        </div>
+
+        <!-- Timing table -->
+        <div id="fragment-timings" class="mt-3 hidden">
+          <table class="w-full text-xs">
+            <thead>
+              <tr class="text-slate-500 text-left border-b border-slate-700">
+                <th class="pb-1 pr-4">Section</th>
+                <th class="pb-1 pr-4">Calls</th>
+                <th class="pb-1 pr-4">1st (cold)</th>
+                <th class="pb-1">2nd+ (cached)</th>
+              </tr>
+            </thead>
+            <tbody id="timing-rows" class="divide-y divide-slate-800"></tbody>
+          </table>
+        </div>
+
+        <!-- Security tip -->
+        <div class="mt-4 bg-red-950/30 border border-red-900/40 rounded-lg p-3">
+          <p class="text-xs text-red-300 font-semibold mb-0.5">⚠ Security: never cache user-specific fragments</p>
+          <p class="text-xs text-slate-400">
+            Never cache fragments containing CSRF tokens, session data, or user-specific
+            security indicators. A cached fragment from User A could leak to User B.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Right column: code ── -->
+    <div class="space-y-5">
+
+      <!-- Flask code: HTML page with headers -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h3 class="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-3">
+          Flask — HTML Page Caching
+        </h3>
+        <pre><code class="language-python">from flask import Flask, render_template, make_response
+
+app = Flask(__name__)
+
+@app.route("/blog/&lt;slug&gt;")
+def blog_post(slug):
+    post = get_post(slug)    # expensive DB query
+    html = render_template("post.html", post=post)
+
+    resp = make_response(html)
+    # Public prose page — safe to cache at CDN level
+    resp.headers["Cache-Control"] = (
+        "public, max-age=300, stale-while-revalidate=60"
+    )
+    # Varnish/CDN-specific: 24h CDN TTL, 60s browser TTL
+    resp.headers["Surrogate-Control"] = "max-age=86400"
+    return resp
+
+# TIP: Surrogate-Control lets Varnish/CDN use a longer
+# TTL than the browser — without this you either cache
+# too long in the browser or too short in the CDN.</code></pre>
+      </div>
+
+      <!-- Flask-Caching fragment code -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h3 class="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-3">
+          Flask-Caching — Fragment Memoize
+        </h3>
+        <pre><code class="language-python">from flask import Flask
+from flask_caching import Cache
+
+app = Flask(__name__)
+app.config["CACHE_TYPE"] = "RedisCache"
+app.config["CACHE_REDIS_URL"] = "redis://localhost:6379"
+cache = Cache(app)
+
+# @cache.memoize() caches per unique set of arguments
+# Different 'section' values → different cache keys
+@app.route("/api/fragment/&lt;section&gt;")
+@cache.memoize(timeout=60)
+def render_fragment(section: str):
+    time.sleep(0.5)   # simulate expensive render
+    html = render_template(f"fragments/{section}.html")
+    return jsonify({"html": html, "cached_for": 60})
+
+# Invalidate when content changes:
+# cache.delete_memoized(render_fragment, "navigation")
+
+# Cache key is auto-generated: function name + arguments
+# render_fragment("nav")     → key: "render_fragment_nav"
+# render_fragment("sidebar") → key: "render_fragment_sidebar"</code></pre>
+      </div>
+
+      <!-- ESI code -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h3 class="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-3">
+          Edge-Side Includes (Varnish)
+        </h3>
+        <pre><code class="language-python"># Flask sends the ESI-tagged HTML:
+# CDN assembles the page from cached fragments.
+# Each ESI include has its own TTL.
+
+# In your Jinja template:
+# &lt;esi:include src="/fragments/header" /&gt;
+# &lt;main&gt;{{ dynamic_content }}&lt;/main&gt;
+# &lt;esi:include src="/fragments/footer" /&gt;
+
+@app.route("/fragments/header")
+def header_fragment():
+    html = render_template("fragments/header.html")
+    resp = make_response(html)
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp</code></pre>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Track per-section timing for the comparison table
+  const fragmentTimings = {};
+
+  async function loadFragment(section) {
+    const t0 = performance.now();
+    const resp = await fetch(`/api/demo/fragment/${section}`);
+    const ms = Math.round(performance.now() - t0);
+    const data = await resp.json();
+
+    // Insert the rendered HTML fragment
+    const container = document.getElementById('fragment-results');
+    const placeholder = container.querySelector('p.italic');
+    if (placeholder) placeholder.remove();
+
+    // Update or insert fragment line
+    let fragEl = document.getElementById('frag-' + section);
+    if (!fragEl) {
+      fragEl = document.createElement('div');
+      fragEl.id = 'frag-' + section;
+      container.appendChild(fragEl);
+    }
+    fragEl.innerHTML = data.html + ` <span class="text-xs text-slate-500">(${ms} ms)</span>`;
+
+    // Update timing table
+    if (!fragmentTimings[section]) {
+      fragmentTimings[section] = { calls: 0, first: null, others: [] };
+    }
+    const t = fragmentTimings[section];
+    t.calls++;
+    if (t.calls === 1) t.first = ms;
+    else t.others.push(ms);
+
+    renderTimingTable();
+  }
+
+  function renderTimingTable() {
+    const tableEl = document.getElementById('fragment-timings');
+    const tbody = document.getElementById('timing-rows');
+    tableEl.classList.remove('hidden');
+    tbody.innerHTML = '';
+
+    Object.entries(fragmentTimings).forEach(([section, t]) => {
+      const avgOther = t.others.length
+        ? Math.round(t.others.reduce((a, b) => a + b, 0) / t.others.length)
+        : '–';
+      const speedup = t.others.length && t.first
+        ? `${Math.round(t.first / t.others[t.others.length - 1])}×`
+        : '';
+
+      tbody.innerHTML += `
+        <tr class="text-xs">
+          <td class="py-1 pr-4 text-emerald-300 font-mono">${section}</td>
+          <td class="py-1 pr-4 text-slate-400">${t.calls}</td>
+          <td class="py-1 pr-4 ${t.first > 400 ? 'text-yellow-400' : 'text-slate-400'}">
+            ${t.first !== null ? t.first + ' ms' : '–'}
+          </td>
+          <td class="py-1 text-green-400">
+            ${avgOther !== '–' ? avgOther + ' ms ' + speedup : '–'}
+          </td>
+        </tr>`;
+    });
+  }
+</script>
+{% endblock %}

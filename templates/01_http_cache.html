@@ -1,0 +1,281 @@
+{% extends "base.html" %}
+{% block title %}1.1 HTTP Cache Headers — Flask Caching Demo{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 sm:px-6 py-10">
+
+  <!-- ── Header ── -->
+  <div class="mb-10">
+    <p class="text-indigo-400 text-sm font-semibold mb-1">Strategy 1.1</p>
+    <h1 class="text-3xl font-extrabold text-slate-50 mb-2">HTTP Cache Headers</h1>
+    <p class="text-slate-400 leading-relaxed max-w-3xl">
+      Cache-Control directives sent in HTTP <em>response</em> headers tell browsers and CDNs
+      exactly how long to store a response and when to revalidate it.
+      This is the <strong class="text-slate-200">single most impactful caching layer</strong>
+      and requires zero client-side JavaScript.
+    </p>
+  </div>
+
+  <div class="grid lg:grid-cols-2 gap-8">
+
+    <!-- ── Left: Interactive demo ── -->
+    <div class="space-y-5">
+
+      <!-- Scenario buttons -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-4">
+          Live Demo — pick a Cache-Control scenario
+        </h2>
+        <div class="grid grid-cols-1 gap-3">
+
+          <button onclick="fetchScenario('cached','indigo')"
+                  class="btn-scenario border border-indigo-500/40 hover:bg-indigo-900/30 text-left px-4 py-3 rounded-lg transition-colors">
+            <span class="block text-indigo-300 font-semibold text-sm">① Cached (max-age=30 + ETag)</span>
+            <span class="block text-slate-500 text-xs mt-0.5">server_time freezes on cache hits — the server is NOT called again within 30 s</span>
+          </button>
+
+          <button onclick="fetchScenario('no-store','red')"
+                  class="btn-scenario border border-red-500/40 hover:bg-red-900/20 text-left px-4 py-3 rounded-lg transition-colors">
+            <span class="block text-red-300 font-semibold text-sm">② No-Store</span>
+            <span class="block text-slate-500 text-xs mt-0.5">Nothing is stored. server_time changes on every click.</span>
+          </button>
+
+          <button onclick="fetchScenario('immutable','yellow')"
+                  class="btn-scenario border border-yellow-500/40 hover:bg-yellow-900/20 text-left px-4 py-3 rounded-lg transition-colors">
+            <span class="block text-yellow-300 font-semibold text-sm">③ Immutable (max-age=1 year)</span>
+            <span class="block text-slate-500 text-xs mt-0.5">Use only with content-hashed URLs. Browser never revalidates.</span>
+          </button>
+
+          <button onclick="fetchScenario('private','green')"
+                  class="btn-scenario border border-green-500/40 hover:bg-green-900/20 text-left px-4 py-3 rounded-lg transition-colors">
+            <span class="block text-green-300 font-semibold text-sm">④ Private (max-age=60)</span>
+            <span class="block text-slate-500 text-xs mt-0.5">Browser caches. CDN/proxy does NOT cache user-specific data.</span>
+          </button>
+
+          <button onclick="fetchScenario('vary','purple')"
+                  class="btn-scenario border border-purple-500/40 hover:bg-purple-900/20 text-left px-4 py-3 rounded-lg transition-colors">
+            <span class="block text-purple-300 font-semibold text-sm">⑤ Vary header</span>
+            <span class="block text-slate-500 text-xs mt-0.5">Cache entry is unique per Accept-Language value. Vary: * disables CDN — never use it.</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Response output -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-widest">Response</h2>
+          <span id="timing-badge" class="text-xs text-slate-500"></span>
+        </div>
+
+        <!-- Headers -->
+        <div id="headers-out" class="resp-card mb-3 hidden">
+          <p class="text-slate-500 text-xs mb-2 font-mono">Response Headers</p>
+        </div>
+
+        <!-- Body -->
+        <div id="body-out" class="resp-card hidden">
+          <p class="text-slate-500 text-xs mb-2 font-mono">Body</p>
+          <pre class="text-slate-200 text-xs whitespace-pre-wrap" id="body-json"></pre>
+        </div>
+
+        <p id="placeholder-msg" class="text-slate-600 text-sm italic">
+          Click a scenario above to make a fetch request.
+        </p>
+      </div>
+
+      <!-- ETag explainer -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h3 class="text-sm font-semibold text-slate-200 mb-2">ETag — Conditional Requests</h3>
+        <p class="text-xs text-slate-400 leading-relaxed mb-3">
+          When the browser has a cached response with an ETag, it sends
+          <code class="text-indigo-300">If-None-Match: "etag-value"</code>.
+          If the content hasn't changed the server returns
+          <strong class="text-slate-200">304 Not Modified</strong> (no body, saves bandwidth).
+        </p>
+        <button onclick="testEtag()"
+                class="text-xs bg-indigo-900/50 hover:bg-indigo-900 border border-indigo-700/50
+                       text-indigo-300 px-3 py-1.5 rounded-lg transition-colors">
+          Simulate 304 — send If-None-Match
+        </button>
+        <p id="etag-result" class="text-xs text-slate-400 mt-2 hidden"></p>
+      </div>
+    </div>
+
+    <!-- ── Right: Code ── -->
+    <div class="space-y-5">
+
+      <!-- Key headers reference -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-4">
+          Cache-Control Cheat Sheet
+        </h2>
+        <div class="text-xs space-y-1.5 font-mono">
+          {% set directives = [
+            ("max-age=N",             "indigo",   "Browser caches for N seconds"),
+            ("s-maxage=N",            "sky",       "CDN/proxy caches N seconds (overrides max-age for shared caches)"),
+            ("no-cache",              "yellow",    "MUST revalidate with server before using cached copy"),
+            ("no-store",              "red",       "Never cache — use for sensitive data"),
+            ("private",               "green",     "Browser only; CDN cannot cache"),
+            ("public",                "teal",      "CDN can cache even with Authorization header"),
+            ("immutable",             "purple",    "Never revalidate — pair with content-hashed URLs"),
+            ("stale-while-revalidate=N","orange",  "Serve stale while fetching fresh in background"),
+            ("stale-if-error=N",      "pink",      "Serve stale if server is down (resilience!)"),
+            ("must-revalidate",       "gray",      "Disallow stale serving even if server is down"),
+          ] %}
+          {% for directive, color, desc in directives %}
+          <div class="flex gap-3 items-start">
+            <span class="text-{{ color }}-400 shrink-0 w-52">{{ directive }}</span>
+            <span class="text-slate-500">{{ desc }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Flask code -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-3">
+          Flask Implementation
+        </h2>
+        <pre><code class="language-python">from flask import Flask, make_response, request, Response
+import hashlib, json
+
+app = Flask(__name__)
+
+@app.route("/api/data")
+def cacheable_api():
+    data = {"message": "Hello", "time": get_time()}
+    body = json.dumps(data)
+    etag = f'"{hashlib.md5(body.encode()).hexdigest()}"'
+
+    # Honour conditional GET (If-None-Match)
+    if request.headers.get("If-None-Match") == etag:
+        return Response(status=304)  # no body sent!
+
+    resp = make_response(body)
+    resp.headers["Content-Type"] = "application/json"
+    resp.headers["Cache-Control"] = (
+        "public, max-age=30, stale-while-revalidate=10"
+    )
+    resp.headers["ETag"] = etag
+    return resp
+
+@app.route("/static/app.&lt;hash&gt;.js")
+def hashed_asset(hash):
+    # Content-hashed filename = safe to cache for 1 year
+    resp = make_response(serve_js())
+    resp.headers["Cache-Control"] = (
+        "public, max-age=31536000, immutable"
+    )
+    return resp</code></pre>
+      </div>
+
+      <!-- Tips panel -->
+      <div class="bg-indigo-950/40 border border-indigo-900/60 rounded-xl p-5">
+        <h3 class="text-sm font-semibold text-indigo-300 mb-3">⚡ 1% Tips</h3>
+        <ul class="text-xs text-slate-300 space-y-2 leading-relaxed">
+          <li>
+            <strong class="text-indigo-300">s-maxage vs max-age:</strong>
+            Use both to give CDN a longer TTL than the browser.<br>
+            <code class="text-slate-400">Cache-Control: public, max-age=60, s-maxage=3600</code>
+            → browser 60 s, CDN 1 h.
+          </li>
+          <li>
+            <strong class="text-indigo-300">Vary: * kills CDN caching.</strong>
+            Only use specific headers:
+            <code class="text-slate-400">Vary: Accept-Encoding, Accept-Language</code>
+          </li>
+          <li>
+            <strong class="text-indigo-300">stale-if-error:</strong>
+            Serve stale content when origin is down — great for resilience.
+          </li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const endpoints = {
+    'cached':    { url: '/api/demo/cached',    label: 'public, max-age=30, stale-while-revalidate=10' },
+    'no-store':  { url: '/api/demo/no-store',  label: 'no-store' },
+    'immutable': { url: '/api/demo/immutable', label: 'public, max-age=31536000, immutable' },
+    'private':   { url: '/api/demo/private',   label: 'private, max-age=60' },
+    'vary':      { url: '/api/demo/vary',       label: 'public, max-age=300 + Vary: Accept-Encoding, Accept-Language' },
+  };
+
+  // Track last-seen ETag for the conditional-request demo
+  let lastEtag = null;
+
+  async function fetchScenario(name) {
+    const ep = endpoints[name];
+    const t0 = performance.now();
+    const res = await fetch(ep.url, { cache: 'default' });
+    const ms  = Math.round(performance.now() - t0);
+
+    // Collect interesting headers
+    const relevantKeys = ['cache-control','etag','last-modified','vary','x-css-version','content-type'];
+    const headers = {};
+    res.headers.forEach((v, k) => { if (relevantKeys.includes(k)) headers[k] = v; });
+
+    if (res.headers.get('etag')) lastEtag = res.headers.get('etag');
+
+    // Render headers
+    const headersEl = document.getElementById('headers-out');
+    headersEl.innerHTML = '<p class="text-slate-500 text-xs mb-2 font-mono">Response Headers</p>';
+    Object.entries(headers).forEach(([k, v]) => {
+      headersEl.innerHTML += `
+        <div class="flex gap-2 text-xs leading-5">
+          <span class="resp-header-key w-40 shrink-0">${k}</span>
+          <span class="resp-header-value">${v}</span>
+        </div>`;
+    });
+    headersEl.classList.remove('hidden');
+
+    // Render body
+    const bodyEl = document.getElementById('body-out');
+    let bodyText = '';
+    try {
+      const data = await res.json();
+      bodyText = JSON.stringify(data, null, 2);
+    } catch {
+      bodyText = await res.text();
+    }
+    document.getElementById('body-json').textContent = bodyText;
+    bodyEl.classList.remove('hidden');
+
+    // Timing badge
+    const badge = document.getElementById('timing-badge');
+    const isFromCache = ms < 15;
+    badge.innerHTML = `
+      <span class="${isFromCache ? 'text-green-400' : 'text-yellow-400'}">
+        ${isFromCache ? '⚡' : '🌐'} ${ms} ms
+      </span>
+      <span class="text-slate-600 ml-2">${res.status} ${res.statusText || ''}</span>`;
+
+    document.getElementById('placeholder-msg').classList.add('hidden');
+  }
+
+  async function testEtag() {
+    if (!lastEtag) {
+      // First, fetch the cached endpoint to get an ETag
+      await fetchScenario('cached');
+    }
+    const headers = lastEtag ? { 'If-None-Match': lastEtag } : {};
+    const t0 = performance.now();
+    const res = await fetch('/api/demo/cached', { headers, cache: 'no-store' });
+    const ms  = Math.round(performance.now() - t0);
+
+    const el = document.getElementById('etag-result');
+    el.classList.remove('hidden');
+    if (res.status === 304) {
+      el.innerHTML = `<span class="text-green-400">✓ 304 Not Modified (${ms} ms)</span>
+        — Server confirmed the content hasn't changed. No body was sent. Bandwidth saved!`;
+    } else {
+      el.innerHTML = `<span class="text-yellow-400">${res.status} — Content changed or no ETag was sent first.</span>
+        (Click the ① Cached button first, then this button.)`;
+    }
+  }
+</script>
+{% endblock %}

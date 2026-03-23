@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ post.title }} — Flask Caching Demo</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+
+  <!-- Nav -->
+  <nav class="bg-slate-900 border-b border-slate-800 px-6 py-3 flex items-center gap-4">
+    <a href="/demo/html-caching"
+       class="text-sm text-slate-400 hover:text-slate-100 transition-colors">
+      ← Back to HTML Caching Demo
+    </a>
+    <span class="text-slate-700">|</span>
+    <span class="text-xs text-emerald-400 font-mono">Cache-Control: public, max-age=30</span>
+  </nav>
+
+  <!-- Cache info banner -->
+  <div class="bg-emerald-950/60 border-b border-emerald-900/50 px-6 py-3">
+    <div class="max-w-3xl mx-auto flex flex-wrap items-center gap-4 text-xs">
+      <div>
+        <span class="text-emerald-400 font-semibold">Response Headers set by Flask:</span>
+      </div>
+      <code class="text-slate-300">Cache-Control: public, max-age=30, stale-while-revalidate=10</code>
+      <code class="text-slate-500">Surrogate-Control: max-age=86400</code>
+    </div>
+  </div>
+
+  <main class="max-w-3xl mx-auto px-6 py-12">
+
+    <!-- Post content -->
+    <article>
+      <h1 class="text-3xl font-extrabold text-slate-50 mb-4">{{ post.title }}</h1>
+
+      <div class="flex items-center gap-4 text-sm text-slate-500 mb-8">
+        <span>{{ post.author }}</span>
+        <span>·</span>
+        <span>{{ post.published }}</span>
+      </div>
+
+      <div class="text-slate-300 leading-relaxed text-lg mb-10">
+        {{ post.body | safe }}
+      </div>
+    </article>
+
+    <!-- The key observable: rendered_at timestamp -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+      <h3 class="text-sm font-semibold text-slate-300 mb-3">How to verify caching is working</h3>
+      <div class="bg-slate-950 rounded-lg p-4 font-mono text-sm mb-4">
+        <p class="text-slate-500 text-xs mb-2">Flask rendered this page at:</p>
+        <p class="text-emerald-300 text-lg font-bold">{{ post.rendered_at }}</p>
+        <p class="text-slate-600 text-xs mt-2">(If this timestamp stays the same on reload → browser is serving from cache)</p>
+      </div>
+
+      <div class="text-xs text-slate-400 space-y-1">
+        <p><strong class="text-slate-200">1.</strong> Note the timestamp above.</p>
+        <p><strong class="text-slate-200">2.</strong> Reload this page within 30 seconds (F5 or Ctrl+R).</p>
+        <p><strong class="text-slate-200">3.</strong> The timestamp will NOT change — Flask is not called.</p>
+        <p><strong class="text-slate-200">4.</strong> In DevTools → Network, the "Size" column will show <em class="text-emerald-400">(disk cache)</em>.</p>
+        <p><strong class="text-slate-200">5.</strong> After 30 s, the browser will revalidate and Flask renders a new timestamp.</p>
+      </div>
+    </div>
+
+    <div class="mt-6 text-sm text-slate-500">
+      <p>
+        <strong class="text-slate-300">Surrogate-Control: max-age=86400</strong>
+        — This tells Varnish / CDNs to cache for 24 h while the browser only caches for 30 s.
+        This is the "1% tip" from the guide: separate CDN TTL from browser TTL.
+      </p>
+    </div>
+
+  </main>
+</body>
+</html>

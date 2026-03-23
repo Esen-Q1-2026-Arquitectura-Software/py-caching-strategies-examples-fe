@@ -1,0 +1,309 @@
+{% extends "base.html" %}
+{% block title %}1.5 CSS Caching Strategies — Flask Caching Demo{% endblock %}
+
+{% block head %}
+{# Preload the v1 stylesheet so it loads fast on first paint #}
+<link rel="preload" href="/static-demo/styles.{{ hashes['v1'] }}.css" as="style"
+      onload="this.onload=null;this.rel='stylesheet'" id="preload-css">
+<noscript>
+  <link rel="stylesheet" href="/static-demo/styles.{{ hashes['v1'] }}.css">
+</noscript>
+
+{# Link that we will swap programmatically when "deploying v2" #}
+<link rel="stylesheet" href="/static-demo/styles.{{ hashes['v1'] }}.css"
+      id="demo-stylesheet" data-version="v1">
+
+{# Critical CSS inlined directly — no network request, no render-blocking #}
+<style id="critical-inline">
+{{ critical_css }}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 sm:px-6 py-10">
+
+  <!-- ── Header ── -->
+  <div class="mb-10">
+    <p class="text-amber-400 text-sm font-semibold mb-1">Strategy 1.5</p>
+    <h1 class="text-3xl font-extrabold text-slate-50 mb-2">CSS Caching Strategies</h1>
+    <p class="text-slate-400 leading-relaxed max-w-3xl">
+      Two complementary techniques: <strong class="text-slate-200">content-hash fingerprinting</strong>
+      lets you cache CSS files for 1 year while still deploying updates instantly (new content =
+      new filename = browser always fetches fresh). <strong class="text-slate-200">Critical CSS inlining</strong>
+      eliminates render-blocking by putting above-the-fold styles directly in
+      <code class="text-amber-300">&lt;head&gt;</code>.
+    </p>
+  </div>
+
+  <div class="grid lg:grid-cols-2 gap-8">
+
+    <!-- ── Left: Interactive demos ── -->
+    <div class="space-y-5">
+
+      <!-- Demo A: Content hashing / fingerprinting -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">Demo A — Content-Hash Fingerprinting</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          The active stylesheet is loaded from a URL that contains the MD5 hash of its content.
+          When you "deploy v2", the filename changes — the browser has no cached entry for
+          the new URL and must fetch it fresh.
+          Both files are served with
+          <code class="text-amber-300">Cache-Control: public, max-age=31536000, immutable</code>.
+        </p>
+
+        <!-- Active file info -->
+        <div id="active-file" class="resp-card mb-4 text-xs">
+          <p class="text-slate-500 mb-1">Active stylesheet</p>
+          <p id="active-url" class="text-amber-300 font-mono">
+            /static-demo/styles.{{ hashes['v1'] }}.css
+          </p>
+          <p class="text-slate-500 mt-1">
+            <span class="resp-header-key">Cache-Control</span>
+            <span class="resp-header-value ml-2">public, max-age=31536000, immutable</span>
+          </p>
+        </div>
+
+        <!-- Deploy buttons -->
+        <div class="flex gap-3 mb-5">
+          <button onclick="loadVersion('v1')"
+                  id="btn-v1"
+                  class="css-version-btn active-version text-sm px-4 py-2 rounded-lg transition-all">
+            v1 (indigo)
+          </button>
+          <button onclick="loadVersion('v2')"
+                  id="btn-v2"
+                  class="css-version-btn inactive-version text-sm px-4 py-2 rounded-lg transition-all">
+            Deploy v2 (emerald) →
+          </button>
+        </div>
+
+        <!-- Live demo card (styled by the loaded CSS) -->
+        <div class="demo-card">
+          <h2 id="demo-card-title">CSS Version 1 — Indigo Theme</h2>
+          <p id="demo-card-body">
+            This card's styles come from the content-hashed CSS file.
+            Switch versions to see the filename, hash, and visual style all change together.
+          </p>
+          <span class="badge" id="demo-badge">styles.{{ hashes['v1'] }}.css</span>
+        </div>
+
+        <!-- Version comparison -->
+        <div class="mt-4 grid grid-cols-2 gap-3 text-xs">
+          {% for v in versions %}
+          <div class="bg-slate-800 rounded-lg p-3">
+            <p class="text-slate-400 mb-1">{{ v }}</p>
+            <p class="text-amber-300 font-mono break-all">styles.{{ hashes[v] }}.css</p>
+            <p class="text-slate-600 mt-1">hash: {{ hashes[v] }}</p>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Demo B: Critical CSS inlining -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">Demo B — Critical CSS Inlining</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          The CSS below is <strong class="text-slate-200">already inlined</strong> in the
+          <code class="text-amber-300">&lt;style&gt;</code> tag in this page's
+          <code class="text-amber-300">&lt;head&gt;</code>.
+          It renders the above-the-fold hero instantly — <em>no network request needed</em>.
+          The rest of the CSS loads asynchronously via
+          <code class="text-amber-300">rel="preload"</code>
+          without blocking first paint.
+        </p>
+
+        <!-- Show inlined critical CSS -->
+        <div class="bg-slate-950 rounded-lg p-3 mb-3 text-xs font-mono overflow-x-auto">
+          <p class="text-slate-500 mb-1">Inlined in &lt;head&gt;:</p>
+          <pre class="text-slate-300 text-xs whitespace-pre-wrap">{{ critical_css }}</pre>
+        </div>
+
+        <!-- Non-critical load pattern -->
+        <div class="bg-slate-800 rounded-lg p-3 text-xs">
+          <p class="text-slate-400 font-semibold mb-1">Non-critical CSS — async load pattern:</p>
+          <pre class="text-slate-300 whitespace-pre-wrap">&lt;link rel="preload"
+      href="/static/app.{{ hashes['v1'] }}.css"
+      as="style"
+      onload="this.onload=null;this.rel='stylesheet'"&gt;
+&lt;noscript&gt;
+  &lt;link rel="stylesheet" href="/static/app.{{ hashes['v1'] }}.css"&gt;
+&lt;/noscript&gt;</pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Right: Code + tips ── -->
+    <div class="space-y-5">
+
+      <!-- How fingerprinting works -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h3 class="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-3">
+          How Content-Hash Fingerprinting Works
+        </h3>
+        <div class="text-xs text-slate-400 space-y-2 mb-4 leading-relaxed">
+          <p>1. Build tool (Vite/Webpack) computes MD5 of the CSS file content.</p>
+          <p>2. Output filename includes the hash: <code class="text-amber-300">styles.a3f9b2c1.css</code></p>
+          <p>3. File is served with <code class="text-amber-300">immutable</code> — cached for 1 year.</p>
+          <p>4. When CSS changes, hash changes → new filename → browser fetches fresh.</p>
+          <p>5. Old filename still valid in CDN → zero-downtime deploys.</p>
+        </div>
+
+        <pre><code class="language-python"># Flask implementation (from app.py)
+import hashlib
+
+_CSS = {
+    "v1": "/* indigo theme ... */",
+    "v2": "/* emerald theme ... */",
+}
+
+def css_hash(version: str) -> str:
+    return hashlib.md5(_CSS[version].encode()).hexdigest()[:8]
+
+@app.route("/static-demo/styles.&lt;hash&gt;.css")
+def serve_hashed_css(hash: str):
+    for version, css in _CSS.items():
+        if css_hash(version) == hash:
+            resp = make_response(css)
+            resp.headers["Content-Type"] = "text/css"
+            resp.headers["Cache-Control"] = (
+                "public, max-age=31536000, immutable"
+            )
+            return resp
+    return "Not found", 404</code></pre>
+      </div>
+
+      <!-- Flask-Assets code -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h3 class="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-3">
+          Flask-Assets (Production)
+        </h3>
+        <pre><code class="language-python"># pip install Flask-Assets webassets cssmin
+from flask_assets import Environment, Bundle
+
+assets = Environment(app)
+assets.versions = "hash"   # appends MD5 hash to filename
+assets.manifest = "file"   # persists manifest across restarts
+
+css = Bundle(
+    "src/reset.css",
+    "src/layout.css",
+    "src/components.css",
+    filters="cssmin",
+    output="dist/app.%(version)s.css"
+    # → dist/app.a3f9b2c1.css
+)
+assets.register("css_all", css)</code></pre>
+        <pre class="mt-3"><code class="language-python">{# In your Jinja template: #}
+{% raw %}{% assets "css_all" %}
+  &lt;link rel="stylesheet" href="{{ ASSET_URL }}"&gt;
+{% endassets %}{% endraw %}</code></pre>
+      </div>
+
+      <!-- Critical CSS Flask code -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h3 class="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-3">
+          Critical CSS — Flask Template
+        </h3>
+        <pre><code class="language-python"># In your Flask view:
+@app.route("/")
+def homepage():
+    critical = load_critical_css()  # read file once
+    return render_template(
+        "base.html",
+        critical_css=critical
+    )</code></pre>
+        <pre class="mt-3"><code class="language-python">{# In base.html — critical CSS inlined, zero latency #}
+&lt;head&gt;
+  &lt;style&gt;
+    {% raw %}{{ critical_css | safe }}{% endraw %}
+  &lt;/style&gt;
+
+  {# Remaining CSS loads async — does not block render #}
+  &lt;link rel="preload"
+    href="/static/app.{{ hash }}.css"
+    as="style"
+    onload="this.onload=null;this.rel='stylesheet'"&gt;
+&lt;/head&gt;</code></pre>
+      </div>
+
+      <!-- Tips -->
+      <div class="bg-amber-950/40 border border-amber-900/50 rounded-xl p-5">
+        <h3 class="text-sm font-semibold text-amber-300 mb-3">⚡ 1% Tips</h3>
+        <ul class="text-xs text-slate-300 space-y-2 leading-relaxed">
+          <li>
+            <strong class="text-amber-300">immutable</strong> means the browser will never
+            send a conditional request (no If-None-Match, no If-Modified-Since).
+            Only use it when the filename contains a content hash.
+          </li>
+          <li>
+            <strong class="text-amber-300">Font pre-loading</strong> — combine with Critical CSS:
+            <code class="text-slate-400">&lt;link rel="preload" href="/fonts/inter.woff2" as="font" crossorigin&gt;</code>
+            Avoids FOIT (Flash of Invisible Text) while using browser cache efficiently.
+          </li>
+          <li>
+            <strong class="text-amber-300">font-display: optional</strong> in @font-face —
+            if the font is not in cache, it is skipped entirely on first render (no FOIT, no FOUT).
+          </li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<style>
+  .active-version   { background: #78350f; border: 1px solid #d97706; color: #fde68a; }
+  .inactive-version { border: 1px solid #374151; color: #6b7280; }
+  .inactive-version:hover { border-color: #d97706; color: #fde68a; }
+</style>
+<script>
+  const versionData = {
+    v1: {
+      url: '/static-demo/styles.{{ hashes["v1"] }}.css',
+      hash: '{{ hashes["v1"] }}',
+      title: 'CSS Version 1 — Indigo Theme',
+      body: 'This card\'s styles come from the content-hashed CSS file. Switch versions to see the filename, hash, and visual style all change together.',
+    },
+    v2: {
+      url: '/static-demo/styles.{{ hashes["v2"] }}.css',
+      hash: '{{ hashes["v2"] }}',
+      title: 'CSS Version 2 — Emerald Theme (new deployment!)',
+      body: 'The filename changed (new hash), so the browser fetched the new CSS even though the old file was cached immutably. This is the power of fingerprinting.',
+    },
+  };
+
+  async function loadVersion(version) {
+    const data = versionData[version];
+
+    // Swap the stylesheet <link>
+    const linkEl = document.getElementById('demo-stylesheet');
+    linkEl.href = data.url;
+    linkEl.dataset.version = version;
+
+    // Update the active file display
+    document.getElementById('active-url').textContent = data.url;
+
+    // Update demo card text
+    document.getElementById('demo-card-title').textContent = data.title;
+    document.getElementById('demo-card-body').textContent = data.body;
+    document.getElementById('demo-badge').textContent = `styles.${data.hash}.css`;
+
+    // Update version buttons
+    document.getElementById('btn-v1').className =
+      'css-version-btn ' + (version === 'v1' ? 'active-version' : 'inactive-version') + ' text-sm px-4 py-2 rounded-lg transition-all';
+    document.getElementById('btn-v2').className =
+      'css-version-btn ' + (version === 'v2' ? 'active-version' : 'inactive-version') + ' text-sm px-4 py-2 rounded-lg transition-all';
+
+    // Verify headers from the new file
+    try {
+      const resp = await fetch(data.url, { cache: 'no-store' });
+      const cc = resp.headers.get('cache-control') || '';
+      const xv = resp.headers.get('x-css-version') || '';
+      document.querySelector('#active-file .resp-header-value').textContent = cc;
+    } catch (e) {
+      // ignore if fetch fails (file already cached)
+    }
+  }
+</script>
+{% endblock %}

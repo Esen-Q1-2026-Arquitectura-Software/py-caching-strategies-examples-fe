@@ -1,0 +1,556 @@
+{% extends "base.html" %}
+{% block title %}1.2 Browser Storage APIs — Flask Caching Demo{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 sm:px-6 py-10">
+
+  <!-- ── Header ── -->
+  <div class="mb-10">
+    <p class="text-violet-400 text-sm font-semibold mb-1">Strategy 1.2</p>
+    <h1 class="text-3xl font-extrabold text-slate-50 mb-2">Browser Storage APIs</h1>
+    <p class="text-slate-400 leading-relaxed max-w-3xl">
+      JavaScript APIs for persisting data <em>client-side</em>.
+      Choosing the wrong one is a very common and costly mistake.
+      Each has different lifetime, capacity, and synchrony characteristics.
+    </p>
+  </div>
+
+  <!-- ── Storage comparison table ── -->
+  <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 mb-8 overflow-x-auto">
+    <h2 class="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-4">Quick Comparison</h2>
+    <table class="w-full text-xs text-slate-300 border-collapse">
+      <thead>
+        <tr class="text-slate-500 text-left border-b border-slate-800">
+          <th class="pb-2 pr-4 font-medium">API</th>
+          <th class="pb-2 pr-4 font-medium">Size</th>
+          <th class="pb-2 pr-4 font-medium">Lifetime</th>
+          <th class="pb-2 pr-4 font-medium">Sync?</th>
+          <th class="pb-2 font-medium">Best for</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-800">
+        <tr class="py-1">
+          <td class="py-2 pr-4 text-violet-300 font-mono font-bold">localStorage</td>
+          <td class="py-2 pr-4">5–10 MB</td>
+          <td class="py-2 pr-4">Forever (same origin)</td>
+          <td class="py-2 pr-4 text-yellow-400">Sync (blocks!)</td>
+          <td class="py-2 text-slate-400">Small, non-sensitive, permanent prefs</td>
+        </tr>
+        <tr>
+          <td class="py-2 pr-4 text-violet-300 font-mono font-bold">sessionStorage</td>
+          <td class="py-2 pr-4">5–10 MB</td>
+          <td class="py-2 pr-4">Until tab closes</td>
+          <td class="py-2 pr-4 text-yellow-400">Sync (blocks!)</td>
+          <td class="py-2 text-slate-400">Wizard steps, temp form state</td>
+        </tr>
+        <tr>
+          <td class="py-2 pr-4 text-violet-300 font-mono font-bold">IndexedDB</td>
+          <td class="py-2 pr-4">50 MB – GB</td>
+          <td class="py-2 pr-4">Forever (same origin)</td>
+          <td class="py-2 pr-4 text-green-400">Async</td>
+          <td class="py-2 text-slate-400">Structured data, large datasets, offline</td>
+        </tr>
+        <tr>
+          <td class="py-2 pr-4 text-violet-300 font-mono font-bold">Cache API</td>
+          <td class="py-2 pr-4">GBs (quota-managed)</td>
+          <td class="py-2 pr-4">Persistent</td>
+          <td class="py-2 pr-4 text-green-400">Async</td>
+          <td class="py-2 text-slate-400">HTTP response caching (Service Worker)</td>
+        </tr>
+        <tr>
+          <td class="py-2 pr-4 text-violet-300 font-mono font-bold">Cookies</td>
+          <td class="py-2 pr-4">4 KB</td>
+          <td class="py-2 pr-4">Configurable</td>
+          <td class="py-2 pr-4 text-yellow-400">Sync</td>
+          <td class="py-2 text-slate-400">Session tokens (HttpOnly); sent with every request</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ── Tabs ── -->
+  <div x-data="{ tab: 'local' }" class="space-y-6">
+    <!-- Tab buttons -->
+    <div class="flex gap-2 border-b border-slate-800">
+      <button id="tab-local"
+              onclick="switchTab('local')"
+              class="tab-btn active-tab px-4 py-2 text-sm font-medium border-b-2 transition-colors">
+        localStorage + TTL
+      </button>
+      <button id="tab-session"
+              onclick="switchTab('session')"
+              class="tab-btn inactive-tab px-4 py-2 text-sm font-medium border-b-2 transition-colors">
+        sessionStorage
+      </button>
+      <button id="tab-idb"
+              onclick="switchTab('idb')"
+              class="tab-btn inactive-tab px-4 py-2 text-sm font-medium border-b-2 transition-colors">
+        IndexedDB
+      </button>
+    </div>
+
+    <!-- ───── tab: localStorage ───── -->
+    <div id="panel-local" class="tab-panel">
+      <div class="grid lg:grid-cols-2 gap-6">
+
+        <div class="space-y-4">
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+            <h3 class="text-slate-200 font-semibold mb-3">localStorage with TTL Wrapper</h3>
+            <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+              <code class="text-violet-300">localStorage</code> has <strong>no built-in expiry</strong>.
+              The #1 trick: wrap it to store <code class="text-slate-300">expiresAt</code> alongside the value.
+              This demo calls an intentionally slow endpoint (800 ms). After the first call it caches
+              the result for 30 s — subsequent calls are instant.
+            </p>
+
+            <div class="flex gap-3 mb-4">
+              <button onclick="fetchWithLocalStorage()"
+                      class="bg-violet-700 hover:bg-violet-600 text-white text-sm px-4 py-2 rounded-lg transition-colors">
+                Fetch Profile
+              </button>
+              <button onclick="clearLocalStorage()"
+                      class="border border-slate-700 hover:bg-slate-800 text-slate-300 text-sm px-4 py-2 rounded-lg transition-colors">
+                Clear Cache
+              </button>
+            </div>
+
+            <!-- Result card -->
+            <div id="ls-result" class="resp-card hidden">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs text-slate-500">Result</span>
+                <span id="ls-badge" class="badge"></span>
+              </div>
+              <div id="ls-timing" class="text-xs text-slate-400 mb-2"></div>
+              <pre id="ls-data" class="text-xs text-slate-200 whitespace-pre-wrap"></pre>
+            </div>
+            <div id="ls-ttl" class="mt-2 text-xs text-slate-500 hidden"></div>
+          </div>
+
+          <!-- Security Warning -->
+          <div class="bg-red-950/40 border border-red-900/50 rounded-xl p-4">
+            <h4 class="text-red-400 text-sm font-semibold mb-1">⚠ Security: XSS Vulnerability</h4>
+            <p class="text-xs text-slate-400 leading-relaxed">
+              <strong class="text-slate-200">Never store tokens, passwords, or PII in localStorage.</strong>
+              Any script on the page can read it — making it vulnerable to XSS attacks.
+              Use <code class="text-slate-300">HttpOnly</code> cookies for auth tokens.
+            </p>
+          </div>
+        </div>
+
+        <!-- localStorage code -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+          <h3 class="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-3">Code</h3>
+          <pre><code class="language-javascript">// Pattern: wrap localStorage to add TTL expiry
+// (#1 trick — localStorage has no native TTL)
+const cache = {
+  set(key, value, ttlSeconds) {
+    localStorage.setItem(key, JSON.stringify({
+      value,
+      expiresAt: Date.now() + ttlSeconds * 1000
+    }));
+  },
+  get(key) {
+    const item = localStorage.getItem(key);
+    if (!item) return null;
+    const { value, expiresAt } = JSON.parse(item);
+    if (Date.now() > expiresAt) {
+      localStorage.removeItem(key); // lazy eviction
+      return null;
+    }
+    return value;
+  },
+  delete(key) { localStorage.removeItem(key); }
+};
+
+// Usage
+async function getProfile() {
+  const cached = cache.get('user_profile');
+  if (cached) return cached; // cache HIT — instant
+
+  const data = await fetch('/api/demo/slow-profile')
+                      .then(r => r.json());
+  cache.set('user_profile', data, 30); // TTL = 30 s
+  return data;
+}</code></pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- ───── tab: sessionStorage ───── -->
+    <div id="panel-session" class="tab-panel hidden">
+      <div class="grid lg:grid-cols-2 gap-6">
+
+        <div class="space-y-4">
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+            <h3 class="text-slate-200 font-semibold mb-3">sessionStorage — Tab-scoped Cache</h3>
+            <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+              <code class="text-violet-300">sessionStorage</code> behaves identically to
+              <code class="text-violet-300">localStorage</code> except that it is
+              <strong class="text-slate-200">cleared when the tab closes</strong>.
+              Each tab has its own independent sessionStorage — they do NOT share data.
+            </p>
+
+            <!-- Step-form demo -->
+            <div class="mb-4">
+              <p class="text-xs text-slate-400 mb-2">Multi-step form state (persists across page refreshes, clears on tab close):</p>
+              <div class="flex gap-2 mb-3">
+                <input id="ss-step1" type="text" placeholder="Step 1 — Your name"
+                       class="flex-1 bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm text-slate-200 placeholder-slate-600"
+                       oninput="saveSession('step1', this.value)" />
+              </div>
+              <div class="flex gap-2 mb-3">
+                <input id="ss-step2" type="text" placeholder="Step 2 — Your email"
+                       class="flex-1 bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm text-slate-200 placeholder-slate-600"
+                       oninput="saveSession('step2', this.value)" />
+              </div>
+              <div class="flex gap-3">
+                <button onclick="loadSession()"
+                        class="bg-violet-700 hover:bg-violet-600 text-white text-sm px-4 py-2 rounded-lg transition-colors">
+                  Save &amp; Reload (F5)
+                </button>
+                <button onclick="clearSession()"
+                        class="border border-slate-700 hover:bg-slate-800 text-slate-300 text-sm px-4 py-2 rounded-lg transition-colors">
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            <div id="ss-status" class="resp-card text-xs text-slate-400 hidden"></div>
+          </div>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+          <h3 class="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-3">Code</h3>
+          <pre><code class="language-javascript">// sessionStorage — same API as localStorage
+// Key difference: cleared when the TAB is closed.
+// Each tab has its own isolated storage.
+
+// Save wizard step
+function saveStep(step, value) {
+  sessionStorage.setItem(`wizard_step${step}`, value);
+}
+
+// Restore on page load (survives F5 refresh)
+window.addEventListener('load', () => {
+  for (let i = 1; i <= 3; i++) {
+    const val = sessionStorage.getItem(`wizard_step${i}`);
+    if (val) document.getElementById(`step${i}`).value = val;
+  }
+});
+
+// Clear when wizard completes
+function completeWizard() {
+  sessionStorage.clear();
+  submitForm();
+}
+
+// Use case: prevent data loss if user accidentally
+// refreshes in the middle of a checkout flow.</code></pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- ───── tab: IndexedDB ───── -->
+    <div id="panel-idb" class="tab-panel hidden">
+      <div class="grid lg:grid-cols-2 gap-6">
+
+        <div class="space-y-4">
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+            <h3 class="text-slate-200 font-semibold mb-3">IndexedDB — Large Structured Data</h3>
+            <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+              IndexedDB is <strong class="text-slate-200">async</strong>, handles
+              <strong class="text-slate-200">50 MB–GB</strong> of data, supports indexes and
+              transactions. Use it when localStorage is too small or too limited.
+              This demo uses the native browser API (no library needed).
+            </p>
+
+            <div class="flex gap-3 mb-4">
+              <button onclick="idbStoreProducts()"
+                      class="bg-violet-700 hover:bg-violet-600 text-white text-sm px-4 py-2 rounded-lg transition-colors">
+                Store Products
+              </button>
+              <button onclick="idbReadProducts()"
+                      class="border border-violet-700/60 hover:bg-violet-900/30 text-violet-300 text-sm px-4 py-2 rounded-lg transition-colors">
+                Read (with TTL)
+              </button>
+              <button onclick="idbClear()"
+                      class="border border-slate-700 hover:bg-slate-800 text-slate-300 text-sm px-4 py-2 rounded-lg transition-colors">
+                Clear DB
+              </button>
+            </div>
+
+            <div id="idb-result" class="resp-card hidden">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs text-slate-500">IndexedDB Result</span>
+                <span id="idb-badge" class="badge"></span>
+              </div>
+              <pre id="idb-data" class="text-xs text-slate-200 whitespace-pre-wrap"></pre>
+            </div>
+          </div>
+
+          <!-- Transaction tip -->
+          <div class="bg-violet-950/40 border border-violet-900/50 rounded-xl p-4">
+            <h4 class="text-violet-300 text-sm font-semibold mb-1">⚡ 1% Tip — Transactions</h4>
+            <p class="text-xs text-slate-400 leading-relaxed">
+              IndexedDB is <strong class="text-slate-200">transactional</strong>.
+              Group multiple reads/writes in a single transaction for consistency and
+              significantly better performance.
+            </p>
+          </div>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+          <h3 class="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-3">Code</h3>
+          <pre><code class="language-javascript">// IndexedDB with TTL — no library required
+const DB_NAME = 'demo-cache';
+const DB_VERSION = 1;
+const TTL_MS = 60_000; // 60 seconds
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = e => {
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains('products')) {
+        db.createObjectStore('products', { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror   = () => reject(req.error);
+  });
+}
+
+async function getProducts() {
+  const db  = await openDB();
+  const tx  = db.transaction('products', 'readonly');
+  const all = await getAllRecords(tx.objectStore('products'));
+
+  if (all.length && Date.now() - all[0].cachedAt < TTL_MS) {
+    return all; // cache HIT
+  }
+
+  // cache MISS — fetch from server
+  const fresh = await fetch('/api/products').then(r => r.json());
+  await putAllProducts(fresh); // single write transaction
+  return fresh;
+}
+
+// TIP: single transaction for multiple writes = consistent + fast</code></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<style>
+  .active-tab   { border-color: #7c3aed; color: #c4b5fd; }
+  .inactive-tab { border-color: transparent; color: #64748b; }
+  .inactive-tab:hover { color: #94a3b8; }
+</style>
+<script>
+  // ── Tab switching ──────────────────────────────────────────────
+  function switchTab(name) {
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+    document.querySelectorAll('.tab-btn').forEach(b => {
+      b.className = b.className.replace('active-tab','inactive-tab');
+    });
+    document.getElementById('panel-' + name).classList.remove('hidden');
+    const btn = document.getElementById('tab-' + name);
+    btn.className = btn.className.replace('inactive-tab','active-tab');
+  }
+
+  // ── localStorage + TTL ─────────────────────────────────────────
+  const lsCache = {
+    set(key, value, ttlSeconds) {
+      localStorage.setItem(key, JSON.stringify({
+        value,
+        expiresAt: Date.now() + ttlSeconds * 1000
+      }));
+    },
+    get(key) {
+      const raw = localStorage.getItem(key);
+      if (!raw) return null;
+      const { value, expiresAt } = JSON.parse(raw);
+      if (Date.now() > expiresAt) {
+        localStorage.removeItem(key); // lazy eviction
+        return null;
+      }
+      return value;
+    },
+    delete(key) { localStorage.removeItem(key); }
+  };
+
+  async function fetchWithLocalStorage() {
+    const CACHE_KEY = 'user_profile';
+    const TTL_SECONDS = 30;
+
+    const t0 = performance.now();
+    const cached = lsCache.get(CACHE_KEY);
+    const ms = Math.round(performance.now() - t0);
+
+    const resultEl = document.getElementById('ls-result');
+    const badgeEl  = document.getElementById('ls-badge');
+    const ttlEl    = document.getElementById('ls-ttl');
+    resultEl.classList.remove('hidden');
+
+    if (cached) {
+      document.getElementById('ls-data').textContent = JSON.stringify(cached, null, 2);
+      badgeEl.className = 'badge tag-hit';
+      badgeEl.textContent = '⚡ Cache HIT';
+      document.getElementById('ls-timing').textContent = `${ms} ms (from localStorage — instant!)`;
+      const stored = JSON.parse(localStorage.getItem(CACHE_KEY));
+      const secsLeft = Math.round((stored.expiresAt - Date.now()) / 1000);
+      ttlEl.classList.remove('hidden');
+      ttlEl.textContent = `Cache expires in ${secsLeft} s`;
+    } else {
+      document.getElementById('ls-data').textContent = 'Fetching from server (800 ms)…';
+      document.getElementById('ls-timing').textContent = '';
+      badgeEl.className = 'badge tag-miss';
+      badgeEl.textContent = '🌐 Cache MISS';
+
+      const t1 = performance.now();
+      const data = await fetch('/api/demo/slow-profile').then(r => r.json());
+      const elapsed = Math.round(performance.now() - t1);
+
+      lsCache.set(CACHE_KEY, data, TTL_SECONDS);
+      document.getElementById('ls-data').textContent = JSON.stringify(data, null, 2);
+      document.getElementById('ls-timing').textContent = `${elapsed} ms (from server) → now cached for ${TTL_SECONDS} s`;
+      ttlEl.classList.remove('hidden');
+      ttlEl.textContent = `Cache expires in ${TTL_SECONDS} s`;
+    }
+  }
+
+  function clearLocalStorage() {
+    localStorage.removeItem('user_profile');
+    document.getElementById('ls-result').classList.add('hidden');
+    document.getElementById('ls-ttl').classList.add('hidden');
+  }
+
+  // ── sessionStorage ─────────────────────────────────────────────
+  window.addEventListener('load', () => {
+    const v1 = sessionStorage.getItem('wizard_step1');
+    const v2 = sessionStorage.getItem('wizard_step2');
+    if (v1) document.getElementById('ss-step1').value = v1;
+    if (v2) document.getElementById('ss-step2').value = v2;
+    if (v1 || v2) {
+      const el = document.getElementById('ss-status');
+      el.classList.remove('hidden');
+      el.textContent = '✓ Restored from sessionStorage after page reload.';
+    }
+  });
+
+  function saveSession(key, value) {
+    sessionStorage.setItem('wizard_' + key, value);
+    const el = document.getElementById('ss-status');
+    el.classList.remove('hidden');
+    el.textContent = `Saved to sessionStorage. Reload the page (F5) — the values will still be here.`;
+  }
+
+  function loadSession() {
+    location.reload();
+  }
+
+  function clearSession() {
+    sessionStorage.clear();
+    document.getElementById('ss-step1').value = '';
+    document.getElementById('ss-step2').value = '';
+    const el = document.getElementById('ss-status');
+    el.classList.remove('hidden');
+    el.textContent = 'sessionStorage cleared.';
+  }
+
+  // ── IndexedDB ──────────────────────────────────────────────────
+  const IDB_NAME = 'flask-cache-demo';
+  const IDB_STORE = 'products';
+  const IDB_TTL = 60_000; // 60 seconds
+
+  function openIDB() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = e => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror   = () => reject(req.error);
+    });
+  }
+
+  function idbGetAll(db) {
+    return new Promise((resolve, reject) => {
+      const tx  = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).getAll();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror   = () => reject(req.error);
+    });
+  }
+
+  function idbPutAll(db, records) {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite'); // single transaction!
+      const store = tx.objectStore(IDB_STORE);
+      records.forEach(r => store.put(r));
+      tx.oncomplete = () => resolve();
+      tx.onerror    = () => reject(tx.error);
+    });
+  }
+
+  const sampleProducts = [
+    { id: 1, name: 'Widget A', price: 29.99, category: 'tools' },
+    { id: 2, name: 'Widget B', price: 49.99, category: 'electronics' },
+    { id: 3, name: 'Widget C', price: 19.99, category: 'tools' },
+    { id: 4, name: 'Widget D', price: 89.99, category: 'electronics' },
+    { id: 5, name: 'Widget E', price: 14.99, category: 'home' },
+  ];
+
+  async function idbStoreProducts() {
+    const db = await openIDB();
+    const stamped = sampleProducts.map(p => ({ ...p, cachedAt: Date.now() }));
+    await idbPutAll(db, stamped);
+
+    const el = document.getElementById('idb-result');
+    el.classList.remove('hidden');
+    document.getElementById('idb-badge').className = 'badge tag-net';
+    document.getElementById('idb-badge').textContent = '💾 Stored';
+    document.getElementById('idb-data').textContent =
+      `Stored ${stamped.length} products in IndexedDB.\nNow click "Read (with TTL)".`;
+  }
+
+  async function idbReadProducts() {
+    const db  = await openIDB();
+    const all = await idbGetAll(db);
+    const el  = document.getElementById('idb-result');
+    el.classList.remove('hidden');
+
+    if (all.length === 0) {
+      document.getElementById('idb-badge').className = 'badge tag-miss';
+      document.getElementById('idb-badge').textContent = '❌ Empty';
+      document.getElementById('idb-data').textContent = 'No data in IndexedDB. Click "Store Products" first.';
+      return;
+    }
+
+    const age = Date.now() - all[0].cachedAt;
+    const fresh = age < IDB_TTL;
+    document.getElementById('idb-badge').className = 'badge ' + (fresh ? 'tag-hit' : 'tag-miss');
+    document.getElementById('idb-badge').textContent = fresh ? '⚡ Cache HIT' : '⏰ Expired';
+    document.getElementById('idb-data').textContent =
+      `TTL: ${IDB_TTL/1000}s | Age: ${Math.round(age/1000)}s | Fresh: ${fresh}\n\n` +
+      JSON.stringify(all.map(({ cachedAt, ...rest }) => rest), null, 2);
+  }
+
+  async function idbClear() {
+    const db = await openIDB();
+    await new Promise((resolve, reject) => {
+      const tx  = db.transaction(IDB_STORE, 'readwrite');
+      const req = tx.objectStore(IDB_STORE).clear();
+      req.onsuccess = resolve;
+      req.onerror   = reject;
+    });
+    document.getElementById('idb-result').classList.add('hidden');
+  }
+</script>
+{% endblock %}

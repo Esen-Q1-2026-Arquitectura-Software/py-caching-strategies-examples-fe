@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}Flask Caching Demo{% endblock %}</title>
+
+  <!-- Tailwind CSS CDN — https://tailwindcss.com/docs/installation/play-cdn -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { mono: ['ui-monospace','SFMono-Regular','Menlo','Monaco','Consolas','monospace'] }
+        }
+      }
+    };
+  </script>
+
+  <!-- highlight.js — syntax highlighting for code blocks -->
+  <!-- https://highlightjs.org/ — MIT License -->
+  <link rel="stylesheet"
+        href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css"
+        crossorigin="anonymous" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"
+          crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/python.min.js"
+          crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/javascript.min.js"
+          crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/http.min.js"
+          crossorigin="anonymous"></script>
+
+  <style>
+    /* Code block overrides */
+    pre code.hljs { border-radius: 0.5rem; font-size: 0.82rem; line-height: 1.6; }
+
+    /* Generic helpers used across all demo pages */
+    .badge {
+      display: inline-flex; align-items: center; padding: 0.2rem 0.65rem;
+      border-radius: 9999px; font-size: 0.7rem; font-weight: 600;
+    }
+    .tag-hit   { background: #064e3b; color: #6ee7b7; }
+    .tag-miss  { background: #1e3a5f; color: #93c5fd; }
+    .tag-stale { background: #4a1942; color: #f0abfc; }
+    .tag-net   { background: #1c1917; color: #fcd34d; }
+
+    /* Response card */
+    .resp-card {
+      background: #0f172a; border: 1px solid #1e293b;
+      border-radius: 0.75rem; padding: 1rem 1.25rem;
+      font-family: ui-monospace, monospace; font-size: 0.8rem;
+    }
+    .resp-header-key   { color: #7dd3fc; }
+    .resp-header-value { color: #e2e8f0; }
+
+    /* Fragment boxes rendered by strategy 4 */
+    .fragment-box  {
+      background: #1e293b; border: 1px solid #334155; border-left: 3px solid #7c3aed;
+      border-radius: 0.4rem; padding: 0.6rem 1rem; margin: 0.3rem 0;
+    }
+    .fragment-label { color: #a78bfa; font-weight: 700; font-family: monospace; }
+
+    /* Scrollable log for service worker page */
+    .sw-log {
+      background: #020617; border: 1px solid #1e293b; border-radius: 0.5rem;
+      padding: 0.75rem 1rem; height: 14rem; overflow-y: auto;
+      font-family: ui-monospace, monospace; font-size: 0.78rem; color: #94a3b8;
+    }
+    .sw-log .log-hit    { color: #34d399; }
+    .sw-log .log-miss   { color: #60a5fa; }
+    .sw-log .log-stale  { color: #c084fc; }
+    .sw-log .log-net    { color: #fbbf24; }
+    .sw-log .log-info   { color: #64748b; }
+  </style>
+
+  {% block head %}{% endblock %}
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+
+  <!-- ── Navigation ── -->
+  <nav class="bg-slate-900 border-b border-slate-800 sticky top-0 z-50">
+    <div class="max-w-6xl mx-auto px-4 flex items-center h-14 gap-4">
+      <a href="/" class="flex items-center gap-2 font-semibold text-slate-100 hover:text-white shrink-0">
+        <svg class="w-5 h-5 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
+        </svg>
+        <span class="text-indigo-400">Flask</span><span>Caching</span>
+      </a>
+
+      <div class="flex items-center gap-1 ml-auto text-sm">
+        {% block nav_extras %}{% endblock %}
+        <a href="/"
+           class="px-3 py-1 rounded text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors">
+          ← All Strategies
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  {% block content %}{% endblock %}
+
+  <!-- Initialise highlight.js on every page -->
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      document.querySelectorAll('pre code').forEach(el => hljs.highlightElement(el));
+    });
+  </script>
+
+  {% block scripts %}{% endblock %}
+</body>
+</html>
