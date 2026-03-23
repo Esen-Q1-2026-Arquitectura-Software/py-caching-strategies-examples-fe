@@ -1,0 +1,370 @@
+{% extends "base.html" %}
+{% block title %}1.9 ETag & Conditional Requests — Flask Caching Demo{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 sm:px-6 py-10">
+
+  <!-- ── Header ── -->
+  <div class="mb-8">
+    <p class="text-teal-400 text-sm font-semibold mb-1">Strategy 1.9</p>
+    <h1 class="text-3xl font-extrabold text-slate-50 mb-2">ETag & Conditional Requests</h1>
+    <p class="text-slate-400 leading-relaxed max-w-3xl">
+      Conditional requests let the browser cache a response and ask the server
+      "has this changed?" instead of re-downloading it.
+      Two patterns: <strong class="text-slate-200">ETag / If-None-Match</strong>
+      (content-based fingerprint) and
+      <strong class="text-slate-200">Last-Modified / If-Modified-Since</strong>
+      (timestamp-based). Both return <code class="text-teal-300">304 Not Modified</code>
+      — no body sent — when content is unchanged.
+    </p>
+  </div>
+
+  <!-- How 304 saves bandwidth bar -->
+  <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 mb-8 flex items-center gap-4 flex-wrap">
+    <div class="flex-1 min-w-36">
+      <p class="text-xs text-slate-500 mb-1">200 OK (full body)</p>
+      <div class="h-3 bg-teal-700/40 rounded w-full" id="bar-200"></div>
+      <p id="size-200" class="text-xs text-teal-300 mt-1">—</p>
+    </div>
+    <div class="text-slate-600 text-xl font-light">→</div>
+    <div class="flex-1 min-w-36">
+      <p class="text-xs text-slate-500 mb-1">304 Not Modified (no body)</p>
+      <div class="h-3 bg-slate-700/40 rounded w-4" id="bar-304"></div>
+      <p class="text-xs text-slate-400 mt-1">~180 bytes (headers only)</p>
+    </div>
+    <div class="text-slate-600 text-xl font-light">→</div>
+    <div class="text-center">
+      <p class="text-xs text-slate-500 mb-1">Bandwidth saved</p>
+      <p id="savings-pct" class="text-lg font-bold text-teal-300">—</p>
+    </div>
+  </div>
+
+  <!-- ── Tabs ── -->
+  <div class="mb-6 flex flex-wrap gap-2" role="tablist">
+    {% for tab in [("etag", "ETag / If-None-Match"), ("lastmod", "Last-Modified / If-Modified-Since")] %}
+    <button role="tab"
+            onclick="showTab('{{ tab[0] }}')"
+            id="tab-{{ tab[0] }}"
+            class="tab-btn px-4 py-2 rounded-lg text-sm font-medium transition-colors
+                   border border-teal-800/50 text-slate-400 hover:text-slate-200
+                   data-[active=true]:bg-teal-900/60 data-[active=true]:text-teal-200
+                   data-[active=true]:border-teal-600">
+      {{ tab[1] }}
+    </button>
+    {% endfor %}
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: ETag                                                      -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-etag" class="tab-panel grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">ETag / If-None-Match</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          The server returns an <code class="text-teal-300">ETag</code> — a SHA-256 fingerprint
+          of the response body. The browser re-sends it as
+          <code class="text-teal-300">If-None-Match</code>. If the content is unchanged,
+          the server returns <strong class="text-slate-200">304</strong> with no body.
+        </p>
+
+        <div class="flex gap-3 mb-5 flex-wrap">
+          <button onclick="fetchEtag()"
+                  class="px-4 py-2 bg-teal-800 hover:bg-teal-700 text-teal-100 rounded-lg text-sm font-medium transition-colors">
+            GET resource
+          </button>
+          <button onclick="fetchConditional()"
+                  class="px-4 py-2 bg-teal-900/60 hover:bg-teal-800/60 border border-teal-700/50 text-teal-200 rounded-lg text-sm font-medium transition-colors">
+            Conditional GET (If-None-Match)
+          </button>
+          <button onclick="updateEtagResource()"
+                  class="px-3 py-2 text-slate-500 hover:text-orange-300 text-xs transition-colors">
+            Update resource
+          </button>
+        </div>
+
+        <!-- ETag state display -->
+        <div class="bg-slate-800/50 rounded-lg p-3 mb-4 text-xs">
+          <p class="text-slate-500 mb-1 uppercase tracking-wide text-[10px]">Stored ETag (client-side)</p>
+          <p id="etag-stored" class="text-teal-300 font-mono break-all">none — do a GET first</p>
+        </div>
+
+        <div id="etag-log" class="space-y-2 max-h-52 overflow-y-auto"></div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Pattern from caching_strategies.txt §1.9</p>
+        <pre><code class="language-python">import hashlib, json
+
+def generate_etag(data: dict) -> str:
+    """SHA-256 of the canonical JSON body."""
+    body = json.dumps(data, sort_keys=True)
+    return hashlib.sha256(body.encode()).hexdigest()[:16]
+
+@app.route("/api/resource")
+def resource():
+    data = fetch_data_from_db()
+    etag = f'"{generate_etag(data)}"'
+
+    # Browser sends If-None-Match on subsequent requests
+    if request.headers.get("If-None-Match") == etag:
+        return Response(status=304,
+                        headers={"ETag": etag,
+                                 "Cache-Control": "private, no-cache"})
+
+    body = json.dumps(data, indent=2)
+    resp = make_response(body)
+    resp.headers["Content-Type"]  = "application/json"
+    resp.headers["ETag"]          = etag
+    resp.headers["Cache-Control"] = "private, no-cache"
+    return resp
+
+# Cache-Control: private, no-cache
+# "private"  → only browser may cache (not CDN)
+# "no-cache" → always revalidate with server before serving
+# Together:  browser stores response but MUST check ETag
+#            before reusing — 304 = serve stored copy</code></pre>
+      </div>
+      <div class="bg-teal-950/30 border border-teal-800/40 rounded-xl p-4 text-xs text-teal-200 leading-relaxed">
+        <p class="font-semibold text-teal-300 mb-1">1% Tip — hash the full body, not the data version</p>
+        Hash the <em>serialised response body</em>, not a model version number.
+        Two different bodies can produce the same version (e.g. re-ordered JSON keys),
+        and a version bump doesn't guarantee the content changed.
+        SHA-256 of the wire body is the only ground truth.
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: Last-Modified                                             -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-lastmod" class="tab-panel hidden grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">Last-Modified / If-Modified-Since</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          The server includes a <code class="text-teal-300">Last-Modified</code> timestamp.
+          The browser re-sends it as <code class="text-teal-300">If-Modified-Since</code>.
+          If the resource hasn't changed since then, the server returns
+          <strong class="text-slate-200">304</strong> — no body sent.
+        </p>
+
+        <div class="flex gap-3 mb-5 flex-wrap">
+          <button onclick="fetchLastMod()"
+                  class="px-4 py-2 bg-teal-800 hover:bg-teal-700 text-teal-100 rounded-lg text-sm font-medium transition-colors">
+            GET resource
+          </button>
+          <button onclick="fetchConditionalLastMod()"
+                  class="px-4 py-2 bg-teal-900/60 hover:bg-teal-800/60 border border-teal-700/50 text-teal-200 rounded-lg text-sm font-medium transition-colors">
+            Conditional GET (If-Modified-Since)
+          </button>
+          <button onclick="updateLastModResource()"
+                  class="px-3 py-2 text-slate-500 hover:text-orange-300 text-xs transition-colors">
+            Touch resource (update timestamp)
+          </button>
+        </div>
+
+        <!-- Last-Modified state display -->
+        <div class="bg-slate-800/50 rounded-lg p-3 mb-4 text-xs">
+          <p class="text-slate-500 mb-1 uppercase tracking-wide text-[10px]">Stored Last-Modified (client-side)</p>
+          <p id="lastmod-stored" class="text-teal-300 font-mono break-all">none — do a GET first</p>
+        </div>
+
+        <div id="lastmod-log" class="space-y-2 max-h-52 overflow-y-auto"></div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Pattern from caching_strategies.txt §1.9</p>
+        <pre><code class="language-python">from datetime import datetime, timezone
+from email.utils import formatdate, parsedate_to_datetime
+import calendar
+
+def http_date(dt: datetime) -> str:
+    """Format datetime as RFC 7231 HTTP-date."""
+    return formatdate(calendar.timegm(dt.timetuple()), usegmt=True)
+
+@app.route("/api/resource")
+def resource():
+    last_modified = get_last_modified_from_db()
+    last_mod_str  = http_date(last_modified)
+
+    ims = request.headers.get("If-Modified-Since", "")
+    if ims:
+        ims_dt = parsedate_to_datetime(ims)
+        if ims_dt.timestamp() >= last_modified.timestamp():
+            resp = make_response("", 304)
+            resp.headers["Last-Modified"]  = last_mod_str
+            resp.headers["Cache-Control"]  = "public, max-age=0, must-revalidate"
+            return resp
+
+    body = json.dumps(get_data())
+    resp = make_response(body)
+    resp.headers["Last-Modified"]  = last_mod_str
+    resp.headers["Cache-Control"]  = "public, max-age=0, must-revalidate"
+    return resp
+
+# Cache-Control: public, max-age=0, must-revalidate
+# The browser MUST validate (send If-Modified-Since) on every load.
+# If unchanged → 304, browser serves cached copy.
+# Better than no-cache for public content (CDNs can cache too).</code></pre>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ── Tab switching ──────────────────────────────────────────────────────────
+function showTab(id) {
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.removeAttribute('data-active'));
+  document.getElementById('panel-' + id).classList.remove('hidden');
+  document.getElementById('tab-' + id).setAttribute('data-active', 'true');
+}
+showTab('etag');
+
+function addLog(id, html) {
+  document.getElementById(id).insertAdjacentHTML('afterbegin', html);
+}
+
+function updateSavingsBars(bodyBytes) {
+  const fullBytes = bodyBytes || 300;
+  const headersOnly = 180;
+  const saved = Math.round(((fullBytes - headersOnly) / fullBytes) * 100);
+  document.getElementById('size-200').textContent = `${fullBytes} bytes`;
+  document.getElementById('bar-200').style.width = '100%';
+  document.getElementById('savings-pct').textContent = `~${saved}%`;
+}
+
+// ── ETag demo ─────────────────────────────────────────────────────────────
+let storedEtag = null;
+
+async function fetchEtag() {
+  const t0 = performance.now();
+  const resp = await fetch('/api/demo/etag/resource');
+  const ms = Math.round(performance.now() - t0);
+  storedEtag = resp.headers.get('ETag');
+  document.getElementById('etag-stored').textContent = storedEtag || 'none';
+
+  const bodySize = parseInt(resp.headers.get('X-Body-Bytes') || '0', 10);
+  updateSavingsBars(bodySize);
+
+  const data = await resp.json();
+  addLog('etag-log',
+    `<div class="resp-card text-xs">
+      <span class="tag-net">200 OK</span>
+      <span class="text-slate-300 ml-2 font-mono">${ms}ms · ${bodySize} bytes</span>
+      <br>ETag: <span class="text-teal-300">${storedEtag}</span>
+      · v${data.version}: "${data.title}"
+    </div>`);
+}
+
+async function fetchConditional() {
+  if (!storedEtag) { await fetchEtag(); return; }
+  const t0 = performance.now();
+  const resp = await fetch('/api/demo/etag/resource', {
+    headers: { 'If-None-Match': storedEtag },
+  });
+  const ms = Math.round(performance.now() - t0);
+
+  if (resp.status === 304) {
+    addLog('etag-log',
+      `<div class="resp-card text-xs">
+        <span class="tag-hit">304 Not Modified</span>
+        <span class="text-slate-300 ml-2 font-mono">${ms}ms · 0 bytes body</span>
+        <br>Browser serves cached copy — zero bandwidth used
+      </div>`);
+  } else {
+    storedEtag = resp.headers.get('ETag');
+    document.getElementById('etag-stored').textContent = storedEtag;
+    const data = await resp.json();
+    addLog('etag-log',
+      `<div class="resp-card text-xs">
+        <span class="tag-miss">200 OK (ETag changed)</span>
+        <span class="text-slate-300 ml-2 font-mono">${ms}ms</span>
+        <br>New ETag: <span class="text-teal-300">${storedEtag}</span>
+        · v${data.version}: "${data.title}"
+      </div>`);
+  }
+}
+
+async function updateEtagResource() {
+  const resp = await fetch('/api/demo/etag/resource', { method: 'POST' });
+  const data = await resp.json();
+  addLog('etag-log',
+    `<div class="resp-card text-xs">
+      <span class="tag-stale">UPDATED</span>
+      Resource changed to v${data.version} — new ETag:
+      <span class="text-orange-300">${data.new_etag}</span>
+      (next conditional GET will return 200)
+    </div>`);
+}
+
+// ── Last-Modified demo ────────────────────────────────────────────────────
+let storedLastMod = null;
+
+async function fetchLastMod() {
+  const t0 = performance.now();
+  const resp = await fetch('/api/demo/etag/last-modified');
+  const ms = Math.round(performance.now() - t0);
+  storedLastMod = resp.headers.get('Last-Modified');
+  document.getElementById('lastmod-stored').textContent = storedLastMod || 'none';
+
+  const bodySize = parseInt(resp.headers.get('X-Body-Bytes') || '0', 10);
+  updateSavingsBars(bodySize);
+
+  const data = await resp.json();
+  addLog('lastmod-log',
+    `<div class="resp-card text-xs">
+      <span class="tag-net">200 OK</span>
+      <span class="text-slate-300 ml-2 font-mono">${ms}ms · ${bodySize} bytes</span>
+      <br>Last-Modified: <span class="text-teal-300">${storedLastMod}</span>
+    </div>`);
+}
+
+async function fetchConditionalLastMod() {
+  if (!storedLastMod) { await fetchLastMod(); return; }
+  const t0 = performance.now();
+  const resp = await fetch('/api/demo/etag/last-modified', {
+    headers: { 'If-Modified-Since': storedLastMod },
+  });
+  const ms = Math.round(performance.now() - t0);
+
+  if (resp.status === 304) {
+    addLog('lastmod-log',
+      `<div class="resp-card text-xs">
+        <span class="tag-hit">304 Not Modified</span>
+        <span class="text-slate-300 ml-2 font-mono">${ms}ms · 0 bytes body</span>
+        <br>Resource not changed since ${storedLastMod}
+      </div>`);
+  } else {
+    storedLastMod = resp.headers.get('Last-Modified');
+    document.getElementById('lastmod-stored').textContent = storedLastMod;
+    addLog('lastmod-log',
+      `<div class="resp-card text-xs">
+        <span class="tag-miss">200 OK (resource changed)</span>
+        <span class="text-slate-300 ml-2 font-mono">${ms}ms</span>
+        <br>New Last-Modified: <span class="text-teal-300">${storedLastMod}</span>
+      </div>`);
+  }
+}
+
+async function updateLastModResource() {
+  const resp = await fetch('/api/demo/etag/last-modified', { method: 'POST' });
+  const data = await resp.json();
+  addLog('lastmod-log',
+    `<div class="resp-card text-xs">
+      <span class="tag-stale">TOUCHED</span>
+      Last-Modified advanced to
+      <span class="text-orange-300">${data.new_last_modified}</span>
+      (next conditional GET will return 200)
+    </div>`);
+}
+</script>
+{% endblock %}

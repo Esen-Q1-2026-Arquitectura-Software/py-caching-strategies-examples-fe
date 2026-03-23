@@ -1,0 +1,511 @@
+{% extends "base.html" %}
+{% block title %}1.7 Flask-Caching Deep Dive — Flask Caching Demo{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 sm:px-6 py-10">
+
+  <!-- ── Header ── -->
+  <div class="mb-8">
+    <p class="text-orange-400 text-sm font-semibold mb-1">Strategy 1.7</p>
+    <h1 class="text-3xl font-extrabold text-slate-50 mb-2">Flask-Caching Deep Dive</h1>
+    <p class="text-slate-400 leading-relaxed max-w-3xl">
+      Four cache patterns built into <strong class="text-slate-200">Flask-Caching</strong>:
+      view-level <code class="text-orange-300">@cache.cached()</code>,
+      per-argument <code class="text-orange-300">@cache.memoize()</code>,
+      manual <code class="text-orange-300">set / get / delete</code>,
+      and the <code class="text-orange-300">unless=</code> conditional bypass.
+    </p>
+  </div>
+
+  <!-- Backend badge -->
+  <div class="inline-flex items-center gap-2 bg-orange-950/40 border border-orange-800/40
+              text-orange-300 text-xs px-3 py-1.5 rounded-full mb-6">
+    <span class="w-2 h-2 bg-orange-400 rounded-full"></span>
+    Active backend: <strong>SimpleCache</strong> (in-process memory, no Redis needed)
+  </div>
+
+  <!-- ── Tabs ── -->
+  <div class="mb-6 flex flex-wrap gap-2" role="tablist">
+    {% for tab in [("cached", "@cache.cached"), ("memoize", "@cache.memoize"), ("manual", "Manual Ops"), ("unless", "unless=")] %}
+    <button role="tab"
+            onclick="showTab('{{ tab[0] }}')"
+            id="tab-{{ tab[0] }}"
+            class="tab-btn px-4 py-2 rounded-lg text-sm font-medium transition-colors
+                   border border-orange-800/50 text-slate-400 hover:text-slate-200
+                   data-[active=true]:bg-orange-900/60 data-[active=true]:text-orange-200
+                   data-[active=true]:border-orange-600">
+      {{ tab[1] }}
+    </button>
+    {% endfor %}
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: @cache.cached                                             -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-cached" class="tab-panel grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">View-Level Caching</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          The entire response is stored. Flask never calls the function body on a hit.
+          <code class="text-orange-300">fetched_at</code> will be frozen while the response
+          is cached — click multiple times to confirm the server is not called.
+        </p>
+
+        <div class="flex gap-3 mb-5">
+          <button onclick="fetchCached()"
+                  class="px-4 py-2 bg-orange-800 hover:bg-orange-700 text-orange-100 rounded-lg text-sm font-medium transition-colors">
+            GET /api/demo/fc/cached-view
+          </button>
+        </div>
+
+        <div id="cached-log" class="space-y-2 max-h-72 overflow-y-auto"></div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Pattern from caching_strategies.txt §1.7</p>
+        <pre><code class="language-python">from flask_caching import Cache
+
+app.config["CACHE_TYPE"] = "SimpleCache"   # or RedisCache
+app.config["CACHE_DEFAULT_TIMEOUT"] = 300
+cache = Cache(app)
+
+# Entire response stored under key_prefix
+# Function body SKIPPED on cache hits
+@app.route("/products")
+@cache.cached(timeout=120, key_prefix="products_page")
+def products():
+    rows = db.execute("SELECT * FROM products")  # skipped on hit
+    return render_template("products.html", rows=rows)
+
+# Per-user key: cache each user's dashboard separately
+@app.route("/dashboard")
+@cache.cached(
+    timeout=60,
+    key_prefix=lambda: f"dashboard_{session.get('user_id', 'anon')}"
+)
+def dashboard(): ...
+
+# Backends available:
+#   SimpleCache    — in-process dict (this demo)
+#   RedisCache     — shared across workers
+#   FileSystemCache — disk-based
+#   MemcachedCache — distributed
+#   NullCache      — disables caching (testing)</code></pre>
+      </div>
+      <div class="bg-orange-950/30 border border-orange-800/40 rounded-xl p-4 text-xs text-orange-200 leading-relaxed">
+        <p class="font-semibold text-orange-300 mb-1">Key insight</p>
+        The first call takes ~500ms (simulated DB query). All subsequent calls within
+        60 seconds are instant and <code class="text-orange-300">fetched_at</code>
+        stays frozen — the server function never runs.
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: @cache.memoize                                            -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-memoize" class="tab-panel hidden grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">Per-Argument Memoization</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          Unlike <code class="text-orange-300">@cache.cached</code>, memoize stores one entry
+          <em>per unique argument combination</em>. Each user_id gets its own cached profile.
+          First call per user ~400ms; subsequent calls instant.
+        </p>
+
+        <div class="flex gap-2 mb-5 flex-wrap">
+          {% for uid in [1, 2, 3] %}
+          <button onclick="fetchMemoized({{ uid }})"
+                  class="px-4 py-2 bg-orange-900/60 hover:bg-orange-800/60 border border-orange-700/50
+                         text-orange-200 rounded-lg text-sm font-medium transition-colors">
+            User {{ uid }}
+          </button>
+          {% endfor %}
+        </div>
+
+        <!-- Per-user timing table -->
+        <div class="mb-4 overflow-x-auto">
+          <table class="w-full text-xs">
+            <thead>
+              <tr class="text-slate-500 border-b border-slate-800">
+                <th class="text-left py-1.5 pr-3">User</th>
+                <th class="text-left py-1.5 pr-3">Name</th>
+                <th class="text-left py-1.5 pr-3">fetched_at</th>
+                <th class="text-right py-1.5">ms</th>
+              </tr>
+            </thead>
+            <tbody id="memo-table"></tbody>
+          </table>
+        </div>
+
+        <div id="memoize-log" class="space-y-2 max-h-40 overflow-y-auto"></div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Pattern from caching_strategies.txt §1.7</p>
+        <pre><code class="language-python"># @cache.memoize — per-argument caching
+# Key is auto-generated from function name + serialised args
+
+@cache.memoize(timeout=60)
+def get_user_profile(user_id: int) -> dict:
+    return db.query(
+        "SELECT * FROM users WHERE id = ?", user_id
+    )
+
+# Separate cache entries per argument value:
+get_user_profile(1)   # stored as  memoize:get_user_profile:1
+get_user_profile(2)   # stored as  memoize:get_user_profile:2
+get_user_profile(1)   # cache HIT → no DB query
+
+# Invalidate one entry (not the whole cache)
+cache.delete_memoized(get_user_profile, 2)
+
+# Query-param aware caching
+@app.route("/search")
+def search():
+    q    = request.args.get("q", "")
+    page = request.args.get("page", 1, int)
+    cache_key = f"search_{q}_{page}"
+    result = cache.get(cache_key)
+    if result is None:
+        result = db.search(q, page)
+        cache.set(cache_key, result, timeout=120)
+    return jsonify(result)</code></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: Manual Ops                                                -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-manual" class="tab-panel hidden grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">Manual cache.set / get / delete</h2>
+        <p class="text-xs text-slate-400 mb-5 leading-relaxed">
+          Store any serialisable value under an arbitrary key. Useful when
+          <code class="text-orange-300">@cache.cached</code> doesn't fit
+          (e.g. conditional caching, custom key logic).
+        </p>
+
+        <!-- SET -->
+        <div class="mb-4">
+          <p class="text-xs text-slate-500 font-semibold mb-2 uppercase tracking-wide">cache.set()</p>
+          <div class="flex gap-2 flex-wrap items-end">
+            <div>
+              <label class="text-xs text-slate-500 block mb-1">Key</label>
+              <input id="set-key" type="text" value="my_key" placeholder="key"
+                     class="w-28 bg-slate-800 border border-slate-700 rounded px-2 py-1.5 text-slate-200 text-sm focus:border-orange-500 focus:outline-none">
+            </div>
+            <div>
+              <label class="text-xs text-slate-500 block mb-1">Value</label>
+              <input id="set-value" type="text" value="hello world" placeholder="value"
+                     class="w-36 bg-slate-800 border border-slate-700 rounded px-2 py-1.5 text-slate-200 text-sm focus:border-orange-500 focus:outline-none">
+            </div>
+            <div>
+              <label class="text-xs text-slate-500 block mb-1">TTL (s)</label>
+              <input id="set-ttl" type="number" value="60" min="1" max="3600"
+                     class="w-20 bg-slate-800 border border-slate-700 rounded px-2 py-1.5 text-slate-200 text-sm focus:border-orange-500 focus:outline-none">
+            </div>
+            <button onclick="doSet()"
+                    class="px-3 py-1.5 bg-orange-800 hover:bg-orange-700 text-orange-100 rounded-lg text-sm transition-colors">
+              SET
+            </button>
+          </div>
+        </div>
+
+        <!-- GET -->
+        <div class="mb-4">
+          <p class="text-xs text-slate-500 font-semibold mb-2 uppercase tracking-wide">cache.get()</p>
+          <div class="flex gap-2 items-end">
+            <div>
+              <label class="text-xs text-slate-500 block mb-1">Key</label>
+              <input id="get-key" type="text" value="my_key" placeholder="key"
+                     class="w-36 bg-slate-800 border border-slate-700 rounded px-2 py-1.5 text-slate-200 text-sm focus:border-orange-500 focus:outline-none">
+            </div>
+            <button onclick="doGet()"
+                    class="px-3 py-1.5 bg-orange-900/60 hover:bg-orange-800/60 border border-orange-700/50 text-orange-200 rounded-lg text-sm transition-colors">
+              GET
+            </button>
+          </div>
+        </div>
+
+        <!-- DELETE -->
+        <div class="mb-5">
+          <p class="text-xs text-slate-500 font-semibold mb-2 uppercase tracking-wide">cache.delete()</p>
+          <div class="flex gap-2 items-end">
+            <div>
+              <label class="text-xs text-slate-500 block mb-1">Key</label>
+              <input id="del-key" type="text" value="my_key" placeholder="key"
+                     class="w-36 bg-slate-800 border border-slate-700 rounded px-2 py-1.5 text-slate-200 text-sm focus:border-orange-500 focus:outline-none">
+            </div>
+            <button onclick="doDelete()"
+                    class="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg text-sm transition-colors">
+              DELETE
+            </button>
+          </div>
+        </div>
+
+        <div id="manual-log" class="space-y-2 max-h-52 overflow-y-auto"></div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Pattern from caching_strategies.txt §1.7</p>
+        <pre><code class="language-python"># Manual cache operations
+from flask_caching import Cache
+
+# Store any picklable value
+cache.set("user:42:profile", user_data, timeout=300)
+
+# Retrieve — returns None on miss
+data = cache.get("user:42:profile")
+if data is None:
+    data = fetch_from_db(42)
+    cache.set("user:42:profile", data, timeout=300)
+
+# Delete one key
+cache.delete("user:42:profile")
+
+# Delete many keys at once
+cache.delete_many("user:1:profile", "user:2:profile")
+
+# Nuke everything (use with care!)
+cache.clear()
+
+# Invalidate memoized function for specific args
+cache.delete_memoized(get_user_profile, user_id=42)
+
+# Pattern: cache aside (read-through manually)
+def get_product(product_id):
+    key = f"product:{product_id}"
+    cached = cache.get(key)
+    if cached:
+        return cached
+    product = db.find_product(product_id)
+    cache.set(key, product, timeout=600)
+    return product</code></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: unless=                                                   -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-unless" class="tab-panel hidden grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">Conditional Cache Bypass</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          <code class="text-orange-300">unless=lambda: …</code> skips the cache entirely when
+          the lambda is truthy. The "admin bypass" pattern: regular users get cached data;
+          admins always get fresh data.
+        </p>
+
+        <div class="flex gap-3 mb-5 flex-wrap">
+          <button onclick="fetchUnless(false)"
+                  class="px-4 py-2 bg-orange-800 hover:bg-orange-700 text-orange-100 rounded-lg text-sm font-medium transition-colors">
+            Regular user (cached)
+          </button>
+          <button onclick="fetchUnless(true)"
+                  class="px-4 py-2 bg-orange-900/60 hover:bg-orange-800/60 border border-orange-700/50 text-orange-200 rounded-lg text-sm font-medium transition-colors">
+            Admin user (?bypass=1)
+          </button>
+        </div>
+
+        <div id="unless-log" class="space-y-2 max-h-72 overflow-y-auto"></div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Pattern from caching_strategies.txt §1.7</p>
+        <pre><code class="language-python">from flask import request
+from flask_login import current_user
+
+# unless= lambda: skip cache when condition is truthy
+# Common use: admins always get fresh data
+@app.route("/dashboard")
+@cache.cached(
+    timeout=60,
+    key_prefix="dashboard_data",
+    unless=lambda: current_user.is_admin
+)
+def dashboard():
+    return jsonify(generate_report())  # skipped for admins
+
+# Query-param based bypass (used in this demo)
+@app.route("/api/demo/fc/unless")
+@cache.cached(
+    timeout=60,
+    key_prefix="fc_unless_demo",
+    unless=lambda: request.args.get("bypass") == "1"
+)
+def api_fc_unless():
+    time.sleep(0.3)       # simulated slow query
+    return jsonify({
+        "generated_at": datetime.utcnow().isoformat(),
+        ...
+    })
+
+# ?bypass=1 → cache skipped; function always runs
+# No bypass   → cached; function runs only on miss</code></pre>
+      </div>
+      <div class="bg-orange-950/30 border border-orange-800/40 rounded-xl p-4 text-xs text-orange-200 leading-relaxed">
+        <p class="font-semibold text-orange-300 mb-1">1% Tip — unless= vs cache.clear()</p>
+        <code class="text-orange-300">unless=</code> is per-request — the cached version
+        still exists and regular users continue to get it. <code class="text-orange-300">cache.clear()</code>
+        nukes everything for everyone. Use <code class="text-orange-300">unless=</code> when only
+        some users need real-time data.
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ── Tab switching ──────────────────────────────────────────────────────────
+function showTab(id) {
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.removeAttribute('data-active'));
+  document.getElementById('panel-' + id).classList.remove('hidden');
+  document.getElementById('tab-' + id).setAttribute('data-active', 'true');
+}
+showTab('cached');
+
+function addLog(id, html) {
+  document.getElementById(id).insertAdjacentHTML('afterbegin', html);
+}
+
+function badge(ms) {
+  const cls = ms < 10 ? 'tag-hit' : 'tag-net';
+  const label = ms < 10 ? 'CACHE HIT' : 'DB CALL';
+  return `<span class="${cls}">${label}</span>`;
+}
+
+// ── @cache.cached ─────────────────────────────────────────────────────────
+async function fetchCached() {
+  const t0 = performance.now();
+  const resp = await fetch('/api/demo/fc/cached-view');
+  const data = await resp.json();
+  const ms = Math.round(performance.now() - t0);
+  addLog('cached-log',
+    `<div class="resp-card text-xs">
+      ${badge(data.products ? (ms > 50 ? ms : 1) : ms)}
+      <span class="text-slate-300 ml-2 font-mono">${ms}ms</span>
+      <span class="text-slate-500 ml-2">fetched_at: ${data.fetched_at}</span>
+    </div>`);
+}
+
+// ── @cache.memoize ────────────────────────────────────────────────────────
+const memoRows = {};
+
+async function fetchMemoized(uid) {
+  const t0 = performance.now();
+  addLog('memoize-log',
+    `<div class="resp-card text-xs text-slate-400">Fetching user ${uid}…</div>`);
+  const resp = await fetch(`/api/demo/fc/memoized/${uid}`);
+  const data = await resp.json();
+  const wallMs = Math.round(performance.now() - t0);
+
+  memoRows[uid] = data;
+  renderMemoTable();
+
+  addLog('memoize-log',
+    `<div class="resp-card text-xs">
+      ${badge(data.duration_ms)}
+      User ${uid}: <strong class="text-orange-300">${data.name}</strong>
+      — server: ${data.duration_ms}ms · wall: ${wallMs}ms
+    </div>`);
+}
+
+function renderMemoTable() {
+  const tbody = document.getElementById('memo-table');
+  tbody.innerHTML = Object.values(memoRows).map(d => `
+    <tr class="border-b border-slate-800/50">
+      <td class="py-1.5 pr-3 text-slate-400">${d.user_id}</td>
+      <td class="py-1.5 pr-3 text-slate-200">${d.name}</td>
+      <td class="py-1.5 pr-3 text-slate-500 font-mono text-[10px]">${d.fetched_at}</td>
+      <td class="py-1.5 text-right ${d.duration_ms < 10 ? 'text-emerald-400' : 'text-slate-300'} font-semibold">${d.duration_ms}ms</td>
+    </tr>`).join('');
+}
+
+// ── Manual ops ────────────────────────────────────────────────────────────
+async function doSet() {
+  const key = document.getElementById('set-key').value.trim();
+  const value = document.getElementById('set-value').value.trim();
+  const timeout = parseInt(document.getElementById('set-ttl').value, 10);
+  if (!key) return;
+  const resp = await fetch('/api/demo/fc/manual', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({key, value, timeout}),
+  });
+  const data = await resp.json();
+  addLog('manual-log',
+    `<div class="resp-card text-xs">
+      <span class="tag-miss">SET</span>
+      <span class="font-mono text-orange-300">${data.key}</span> = "${data.value}"
+      <span class="text-slate-500 ml-1">TTL ${data.ttl_seconds}s</span>
+    </div>`);
+}
+
+async function doGet() {
+  const key = document.getElementById('get-key').value.trim();
+  if (!key) return;
+  const resp = await fetch(`/api/demo/fc/manual?key=${encodeURIComponent(key)}`);
+  const data = await resp.json();
+  addLog('manual-log',
+    data.hit
+      ? `<div class="resp-card text-xs">
+           <span class="tag-hit">HIT</span>
+           <span class="font-mono text-orange-300">${data.key}</span> → "${data.value}"
+         </div>`
+      : `<div class="resp-card text-xs">
+           <span class="tag-miss">MISS</span>
+           <span class="font-mono text-slate-400">${data.key}</span> not in cache
+         </div>`);
+}
+
+async function doDelete() {
+  const key = document.getElementById('del-key').value.trim();
+  if (!key) return;
+  const resp = await fetch(`/api/demo/fc/manual?key=${encodeURIComponent(key)}`, {method: 'DELETE'});
+  const data = await resp.json();
+  addLog('manual-log',
+    `<div class="resp-card text-xs">
+      <span class="tag-stale">DEL</span>
+      <span class="font-mono text-slate-400">${data.key}</span> evicted
+    </div>`);
+}
+
+// ── unless= ───────────────────────────────────────────────────────────────
+async function fetchUnless(bypass) {
+  const url = bypass ? '/api/demo/fc/unless?bypass=1' : '/api/demo/fc/unless';
+  const t0 = performance.now();
+  const resp = await fetch(url);
+  const data = await resp.json();
+  const ms = Math.round(performance.now() - t0);
+  addLog('unless-log',
+    `<div class="resp-card text-xs">
+      ${bypass
+        ? '<span class="tag-net">BYPASS</span>'
+        : `<span class="${ms < 50 ? 'tag-hit' : 'tag-miss'}">${ms < 50 ? 'CACHE HIT' : 'MISS'}</span>`}
+      <span class="text-slate-300 ml-2 font-mono">${ms}ms</span>
+      generated_at: <span class="text-orange-300">${data.generated_at}</span>
+      ${bypass ? '<span class="text-slate-500 ml-1">(bypass_active=true)</span>' : ''}
+    </div>`);
+}
+</script>
+{% endblock %}

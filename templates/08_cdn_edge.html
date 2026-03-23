@@ -1,0 +1,326 @@
+{% extends "base.html" %}
+{% block title %}1.8 CDN & Edge Caching — Flask Caching Demo{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 sm:px-6 py-10">
+
+  <!-- ── Header ── -->
+  <div class="mb-8">
+    <p class="text-cyan-400 text-sm font-semibold mb-1">Strategy 1.8</p>
+    <h1 class="text-3xl font-extrabold text-slate-50 mb-2">CDN & Edge Caching</h1>
+    <p class="text-slate-400 leading-relaxed max-w-3xl">
+      Cache responses at a CDN edge node — physically closer to users.
+      Control CDN TTL with <code class="text-cyan-300">s-maxage</code>,
+      purge targeted content with <code class="text-cyan-300">Cache-Tag</code> headers,
+      and exploit <code class="text-cyan-300">stale-while-revalidate</code> at the edge for
+      zero-downtime cache refreshes.
+    </p>
+  </div>
+
+  <!-- Concepts row -->
+  <div class="grid sm:grid-cols-4 gap-3 mb-8">
+    {% for item in [
+      ("HIT",  "cyan",   "Served from edge — sub-ms latency, zero origin load"),
+      ("MISS", "slate",  "Not cached yet — edge forwards to origin first"),
+      ("TTL",  "sky",    "Time To Live — how long the edge stores the entry"),
+      ("PURGE","amber",  "Force-evict by tag before TTL expires"),
+    ] %}
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+      <p class="text-{{ item[1] }}-400 text-xs font-bold mb-1 uppercase tracking-wide">{{ item[0] }}</p>
+      <p class="text-slate-400 text-xs leading-relaxed">{{ item[2] }}</p>
+    </div>
+    {% endfor %}
+  </div>
+
+  <!-- ── Tabs ── -->
+  <div class="mb-6 flex flex-wrap gap-2" role="tablist">
+    {% for tab in [("smaxage", "s-maxage vs max-age"), ("cachetag", "Cache-Tag Purging"), ("headers", "Full Headers")] %}
+    <button role="tab"
+            onclick="showTab('{{ tab[0] }}')"
+            id="tab-{{ tab[0] }}"
+            class="tab-btn px-4 py-2 rounded-lg text-sm font-medium transition-colors
+                   border border-cyan-800/50 text-slate-400 hover:text-slate-200
+                   data-[active=true]:bg-cyan-900/60 data-[active=true]:text-cyan-200
+                   data-[active=true]:border-cyan-600">
+      {{ tab[1] }}
+    </button>
+    {% endfor %}
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: s-maxage                                                  -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-smaxage" class="tab-panel grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">CDN HIT / MISS Simulation</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          The server-side <code class="text-cyan-300">_CDN_STORE</code> dict acts as
+          the simulated CDN edge. First request = MISS (300ms origin latency).
+          Subsequent requests = HIT — instant, origin not contacted.
+          <strong class="text-slate-200">Purge</strong> to reset back to MISS.
+        </p>
+
+        <div class="flex gap-3 mb-5 flex-wrap">
+          <button onclick="fetchArticle()"
+                  class="px-4 py-2 bg-cyan-800 hover:bg-cyan-700 text-cyan-100 rounded-lg text-sm font-medium transition-colors">
+            GET article (CDN)
+          </button>
+          <button onclick="purgeTag()"
+                  class="px-4 py-2 bg-cyan-900/60 hover:bg-cyan-800/60 border border-cyan-700/50 text-cyan-200 rounded-lg text-sm font-medium transition-colors">
+            Purge by tag
+          </button>
+        </div>
+
+        <!-- CDN state -->
+        <div class="grid grid-cols-3 gap-3 mb-4">
+          <div class="bg-slate-800/60 rounded-lg p-3 text-center">
+            <p class="text-xs text-slate-500 mb-1">Last result</p>
+            <p id="cdn-source" class="text-sm font-bold text-slate-400">—</p>
+          </div>
+          <div class="bg-slate-800/60 rounded-lg p-3 text-center">
+            <p class="text-xs text-slate-500 mb-1">Edge hits</p>
+            <p id="cdn-hits" class="text-2xl font-bold text-cyan-300">0</p>
+          </div>
+          <div class="bg-slate-800/60 rounded-lg p-3 text-center">
+            <p class="text-xs text-slate-500 mb-1">Age (s)</p>
+            <p id="cdn-age" class="text-2xl font-bold text-slate-300">—</p>
+          </div>
+        </div>
+
+        <div id="cdn-log" class="space-y-2 max-h-52 overflow-y-auto"></div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Pattern from caching_strategies.txt §1.8</p>
+        <pre><code class="language-python"># s-maxage   — CDN/proxy TTL  (overrides max-age for CDNs)
+# max-age     — browser TTL
+# Splitting them: CDN caches 5 min, browser revalidates every load
+
+resp.headers["Cache-Control"] = (
+    "public, "
+    "max-age=0, "              # browser: always revalidate
+    "s-maxage=300, "           # CDN: cache 5 minutes
+    "stale-while-revalidate=60"# CDN: serve stale up to 60s while refreshing
+)
+
+# Surrogate-Control — Varnish / Fastly specific
+resp.headers["Surrogate-Control"] = "max-age=300"
+
+# CDN-Cache-Control — Cloudflare specific
+resp.headers["CDN-Cache-Control"] = "max-age=300"
+
+# AWS CloudFront honours s-maxage preferentially:
+# if s-maxage is present, CloudFront ignores max-age.
+
+# Useful pattern: stale-while-revalidate at edge
+# Users NEVER see a slow response:
+# - within TTL:      serves cached copy
+# - TTL+60s window:  serves stale, background-refresh
+# - after TTL+60s:   blocks until fresh (rare)</code></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: Cache-Tag Purging                                         -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-cachetag" class="tab-panel hidden grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">Cache-Tag Based Purge</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          Tag every response with relevant identifiers.
+          When an article is updated, purge only responses tagged with <code class="text-cyan-300">article-42</code>
+          — no other cached pages are affected.
+          In production this calls the Cloudflare purge API.
+        </p>
+
+        <div class="flex gap-3 mb-5 flex-wrap">
+          <button onclick="fetchArticle()"
+                  class="px-4 py-2 bg-cyan-800 hover:bg-cyan-700 text-cyan-100 rounded-lg text-sm font-medium transition-colors">
+            Cache article
+          </button>
+          <button onclick="purgeTag()"
+                  class="px-4 py-2 bg-red-900/70 hover:bg-red-800 border border-red-700/60 text-red-200 rounded-lg text-sm font-medium transition-colors">
+            Purge tag "article-42"
+          </button>
+        </div>
+
+        <div id="cachetag-log" class="space-y-2 max-h-64 overflow-y-auto"></div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Pattern from caching_strategies.txt §1.8</p>
+        <pre><code class="language-python"># Origin server — tag responses with content identifiers
+resp.headers["Cache-Tag"] = "article-42 author-7 category-news"
+resp.headers["Surrogate-Key"] = "article-42"  # Fastly
+
+# Cloudflare purge-by-tag API
+# (Enterprise plan — uses Cache-Tag header)
+import httpx
+
+def purge_cloudflare_cache(tags: list[str]) -> dict:
+    url = (
+        f"https://api.cloudflare.com/client/v4"
+        f"/zones/{ZONE_ID}/purge_cache"
+    )
+    return httpx.post(url,
+        headers={
+            "Authorization": f"Bearer {CF_API_TOKEN}",
+            "Content-Type": "application/json",
+        },
+        json={"tags": tags},
+    ).json()
+
+# Purge only pages tagged "article-42"
+# All other cached pages remain intact
+purge_cloudflare_cache(["article-42"])
+
+# vs. purge_everything() — nukes the whole CDN cache
+# (expensive; all requests hit origin until re-warmed)</code></pre>
+      </div>
+      <div class="bg-cyan-950/30 border border-cyan-800/40 rounded-xl p-4 text-xs text-cyan-200 leading-relaxed">
+        <p class="font-semibold text-cyan-300 mb-1">1% Tip — stale-while-revalidate at edge</p>
+        Set <code class="text-cyan-300">stale-while-revalidate=60</code> on CDN responses.
+        The edge serves the stale entry instantly while silently fetching fresh content
+        from origin. Users see zero latency; origin is never hammered by simultaneous
+        revalidation storms after TTL expiry.
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: Full Headers                                              -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-headers" class="tab-panel hidden grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">Live Response Headers</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          Inspect every header Flask/CDN sets on the article response.
+          Note how <code class="text-cyan-300">s-maxage</code> and
+          <code class="text-cyan-300">max-age</code> differ.
+        </p>
+
+        <button onclick="fetchHeaders()"
+                class="mb-5 px-4 py-2 bg-cyan-800 hover:bg-cyan-700 text-cyan-100 rounded-lg text-sm font-medium transition-colors">
+          Fetch & inspect headers
+        </button>
+
+        <div id="headers-display" class="font-mono text-xs space-y-1 bg-slate-800/40 rounded-lg p-3">
+          <p class="text-slate-500">Click the button above…</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Header reference</p>
+        <div class="space-y-3 text-xs">
+          {% for row in [
+            ("Cache-Control: public, max-age=0, s-maxage=300, stale-while-revalidate=60",
+             "Browser revalidates every load; CDN caches 5 min; serves stale for 60s while refreshing"),
+            ("Cache-Tag: article-42",
+             "Cloudflare: purge all responses sharing this tag"),
+            ("Surrogate-Key: article-42",
+             "Fastly / Varnish equivalent of Cache-Tag"),
+            ("Surrogate-Control: max-age=300",
+             "Varnish: strip this header before sending to browser (origin-to-CDN only)"),
+            ("CDN-Cache-Control: max-age=300",
+             "Cloudflare-specific: overrides Cache-Control for CDN layer only"),
+          ] %}
+          <div class="border-b border-slate-800 pb-3">
+            <p class="text-cyan-300 font-mono mb-0.5">{{ row[0] }}</p>
+            <p class="text-slate-400">{{ row[1] }}</p>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ── Tab switching ──────────────────────────────────────────────────────────
+function showTab(id) {
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.removeAttribute('data-active'));
+  document.getElementById('panel-' + id).classList.remove('hidden');
+  document.getElementById('tab-' + id).setAttribute('data-active', 'true');
+}
+showTab('smaxage');
+
+function addLog(id, html) {
+  document.getElementById(id).insertAdjacentHTML('afterbegin', html);
+}
+
+// ── CDN article demo ───────────────────────────────────────────────────────
+async function fetchArticle() {
+  const t0 = performance.now();
+  const resp = await fetch('/api/demo/cdn/article');
+  const data = await resp.json();
+  const ms = Math.round(performance.now() - t0);
+
+  const isHit = data.source === 'CDN HIT';
+
+  document.getElementById('cdn-source').textContent = data.source;
+  document.getElementById('cdn-source').className =
+    'text-sm font-bold ' + (isHit ? 'text-cyan-300' : 'text-slate-300');
+  document.getElementById('cdn-hits').textContent = data.hit_count;
+  document.getElementById('cdn-age').textContent = data.age_seconds;
+
+  const logHtml = `<div class="resp-card text-xs">
+    <span class="${isHit ? 'tag-hit' : 'tag-net'}">${data.source}</span>
+    <span class="ml-2 text-slate-300 font-mono">${ms}ms wall</span>
+    · age: ${data.age_seconds}s · remaining TTL: ${data.remaining_ttl}s · hits: ${data.hit_count}
+  </div>`;
+  addLog('cdn-log', logHtml);
+  addLog('cachetag-log', logHtml);
+}
+
+async function purgeTag() {
+  const resp = await fetch('/api/demo/cdn/purge', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({tag: 'article-42'}),
+  });
+  const data = await resp.json();
+  const logHtml = `<div class="resp-card text-xs">
+    <span class="tag-stale">PURGE</span>
+    tag "<span class="text-cyan-300">${data.tag}</span>" — ${data.note}
+  </div>`;
+  addLog('cdn-log', logHtml);
+  addLog('cachetag-log', logHtml);
+  document.getElementById('cdn-source').textContent = '—';
+  document.getElementById('cdn-hits').textContent = '0';
+  document.getElementById('cdn-age').textContent = '—';
+}
+
+async function fetchHeaders() {
+  const resp = await fetch('/api/demo/cdn/article');
+  const display = document.getElementById('headers-display');
+  const interesting = [
+    'cache-control', 'cache-tag', 'surrogate-key',
+    'surrogate-control', 'cdn-cache-control', 'content-type', 'x-cdn-source'
+  ];
+  const lines = [];
+  resp.headers.forEach((val, key) => {
+    const isCDN = interesting.includes(key.toLowerCase());
+    lines.push(
+      `<div class="${isCDN ? 'text-cyan-300' : 'text-slate-500'}">` +
+      `<span class="${isCDN ? 'text-cyan-400' : 'text-slate-600'}">${key}:</span> ${val}</div>`
+    );
+  });
+  display.innerHTML = lines.join('') || '<p class="text-slate-500">No headers received</p>';
+}
+</script>
+{% endblock %}

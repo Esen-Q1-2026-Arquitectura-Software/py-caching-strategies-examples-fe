@@ -1,0 +1,428 @@
+{% extends "base.html" %}
+{% block title %}1.10 Template Fragment Caching — Flask Caching Demo{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 sm:px-6 py-10">
+
+  <!-- ── Header ── -->
+  <div class="mb-8">
+    <p class="text-lime-400 text-sm font-semibold mb-1">Strategy 1.10</p>
+    <h1 class="text-3xl font-extrabold text-slate-50 mb-2">Template Fragment Caching</h1>
+    <p class="text-slate-400 leading-relaxed max-w-3xl">
+      Instead of caching entire pages, cache the <em>expensive fragments</em> independently.
+      Each fragment has its own TTL. When one fragment changes, only that fragment is invalidated —
+      the rest of the page stays cached. Page assembly is nearly instant because fragments
+      are served from <code class="text-lime-300">@cache.memoize()</code>.
+    </p>
+  </div>
+
+  <!-- Fragment legend -->
+  <div class="grid sm:grid-cols-3 gap-3 mb-8">
+    <div class="bg-lime-950/30 border border-lime-800/30 rounded-xl p-4">
+      <p class="text-lime-400 text-xs font-bold uppercase tracking-wide mb-1">Nav Fragment</p>
+      <p class="text-slate-400 text-xs">TTL 3600s — rarely changes, cached aggressively</p>
+    </div>
+    <div class="bg-lime-950/20 border border-lime-800/20 rounded-xl p-4">
+      <p class="text-lime-400 text-xs font-bold uppercase tracking-wide mb-1">Featured Fragment</p>
+      <p class="text-slate-400 text-xs">TTL 300s — slow DB query (~800ms), cached 5 min</p>
+    </div>
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+      <p class="text-slate-400 text-xs font-bold uppercase tracking-wide mb-1">Hero Fragment</p>
+      <p class="text-slate-400 text-xs">TTL 0 — always fresh (may contain user data)</p>
+    </div>
+  </div>
+
+  <!-- ── Tabs ── -->
+  <div class="mb-6 flex flex-wrap gap-2" role="tablist">
+    {% for tab in [("assembly", "Page Assembly"), ("fragments", "Individual Fragments"), ("invalidate", "Invalidation"), ("code", "CacheExtension")] %}
+    <button role="tab"
+            onclick="showTab('{{ tab[0] }}')"
+            id="tab-{{ tab[0] }}"
+            class="tab-btn px-4 py-2 rounded-lg text-sm font-medium transition-colors
+                   border border-lime-800/50 text-slate-400 hover:text-slate-200
+                   data-[active=true]:bg-lime-900/60 data-[active=true]:text-lime-200
+                   data-[active=true]:border-lime-600">
+      {{ tab[1] }}
+    </button>
+    {% endfor %}
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: Page Assembly                                             -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-assembly" class="tab-panel grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">Assembled Page Timing</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          Flask assembles the page from three fragments.
+          On the first load the Featured fragment takes ~800ms.
+          On every subsequent load it's a cache hit — the total time drops to ~30ms.
+        </p>
+
+        <button onclick="fetchAssembly()"
+                class="mb-5 px-4 py-2 bg-lime-800 hover:bg-lime-700 text-lime-100 rounded-lg text-sm font-medium transition-colors">
+          Assemble page
+        </button>
+
+        <!-- Timings table -->
+        <div class="mb-4">
+          <table class="w-full text-xs">
+            <thead>
+              <tr class="text-slate-500 border-b border-slate-800">
+                <th class="text-left py-1.5 pr-3">Fragment</th>
+                <th class="text-left py-1.5 pr-3">TTL</th>
+                <th class="text-left py-1.5 pr-3">rendered_at</th>
+                <th class="text-right py-1.5">ms</th>
+              </tr>
+            </thead>
+            <tbody id="assembly-table">
+              <tr><td colspan="4" class="text-slate-600 py-3">Click "Assemble page" to see timings</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="bg-slate-800/40 rounded-lg p-3 text-center">
+          <p class="text-xs text-slate-500 mb-1">Total assembly time</p>
+          <p id="assembly-total" class="text-2xl font-bold text-lime-300">—</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Pattern from caching_strategies.txt §1.10</p>
+        <pre><code class="language-python">from flask_caching import Cache
+
+cache = Cache(app)
+
+# Each render function has its own TTL
+@cache.memoize(timeout=3600)
+def render_nav() -> str:
+    """Nav is the same for all users — cache 1 hour."""
+    items = db.query("SELECT name, url FROM nav_items")
+    return render_template("_nav.html", items=items)
+
+@cache.memoize(timeout=300)
+def render_featured() -> str:
+    """Slow aggregation query — cache 5 minutes."""
+    prods = db.query("""
+        SELECT p.*, AVG(r.score) as rating
+        FROM products p JOIN reviews r ON (p.id = r.product_id)
+        GROUP BY p.id ORDER BY rating DESC LIMIT 6
+    """)
+    return render_template("_featured.html", prods=prods)
+
+@app.route("/")
+def homepage():
+    # render_nav() and render_featured()
+    # skip DB entirely on cache hits
+    return render_template("home.html",
+        nav_html      = render_nav(),       # cached
+        featured_html = render_featured(),  # cached
+        hero_data     = get_live_hero(),    # fresh
+    )
+
+# home.html uses | safe to inject pre-rendered HTML:
+# {{ nav_html      | safe }}
+# {{ featured_html | safe }}
+# ⚠ Never cache fragments containing CSRF tokens,
+#   session IDs, or user-specific security indicators!</code></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: Individual Fragments                                      -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-fragments" class="tab-panel hidden grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">Fetch Fragments Individually</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          Click each fragment to see its cache behaviour. The Featured fragment takes
+          ~800ms on the first call; all subsequent calls are instant cache hits.
+        </p>
+
+        <div class="flex gap-3 mb-5 flex-wrap">
+          <button onclick="fetchFrag('nav')"
+                  class="px-3 py-2 bg-lime-900/60 hover:bg-lime-800/60 border border-lime-700/50 text-lime-200 rounded-lg text-sm transition-colors">
+            Nav (TTL 3600s)
+          </button>
+          <button onclick="fetchFrag('featured')"
+                  class="px-3 py-2 bg-lime-800 hover:bg-lime-700 text-lime-100 rounded-lg text-sm transition-colors">
+            Featured (TTL 300s)
+          </button>
+          <button onclick="fetchFrag('hero')"
+                  class="px-3 py-2 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg text-sm transition-colors">
+            Hero (no cache)
+          </button>
+        </div>
+
+        <div id="fragments-log" class="space-y-2 max-h-72 overflow-y-auto"></div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Why fragment-level TTLs?</p>
+        <div class="space-y-3 text-xs text-slate-400">
+          <div class="border-b border-slate-800 pb-3">
+            <p class="text-lime-300 font-medium mb-1">Nav — 3600s TTL</p>
+            Navigation items change at most a few times per year. Caching aggressively
+            saves DB queries on every single page load.
+          </div>
+          <div class="border-b border-slate-800 pb-3">
+            <p class="text-lime-300 font-medium mb-1">Featured — 300s TTL</p>
+            Product data changes frequently but not every request. A 5-minute cache
+            absorbs the expensive <code class="text-lime-300">JOIN + GROUP BY</code> query.
+          </div>
+          <div class="border-b border-slate-800 pb-3">
+            <p class="text-lime-300 font-medium mb-1">Hero — no cache</p>
+            Hero may show a personalised headline, live stock count, or A/B test variant.
+            Never cache anything user-specific.
+          </div>
+          <div>
+            <p class="text-lime-300 font-medium mb-1">Fragment isolation</p>
+            When the nav changes, invalidate only the nav fragment.
+            The featured products cache survives untouched.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: Invalidation                                              -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-invalidate" class="tab-panel hidden grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">cache.delete_memoized()</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          Invalidate a single fragment without touching the rest of the cache.
+          After invalidation, the next fetch for that fragment re-runs the function.
+        </p>
+
+        <div class="flex gap-3 mb-5 flex-wrap">
+          <button onclick="invalidateFrag('nav')"
+                  class="px-4 py-2 bg-red-900/70 hover:bg-red-800 border border-red-700/60 text-red-200 rounded-lg text-sm transition-colors">
+            Invalidate nav
+          </button>
+          <button onclick="invalidateFrag('featured')"
+                  class="px-4 py-2 bg-red-900/70 hover:bg-red-800 border border-red-700/60 text-red-200 rounded-lg text-sm transition-colors">
+            Invalidate featured
+          </button>
+        </div>
+
+        <p class="text-xs text-slate-500 mb-3">
+          After invalidating, click the fragment buttons below to verify it renders slowly again:
+        </p>
+
+        <div class="flex gap-3 mb-5 flex-wrap">
+          <button onclick="fetchFrag('nav', 'invalidate-log')"
+                  class="px-3 py-2 bg-lime-900/60 border border-lime-700/50 text-lime-200 rounded-lg text-xs transition-colors">
+            Fetch nav
+          </button>
+          <button onclick="fetchFrag('featured', 'invalidate-log')"
+                  class="px-3 py-2 bg-lime-800 text-lime-100 rounded-lg text-xs transition-colors">
+            Fetch featured
+          </button>
+        </div>
+
+        <div id="invalidate-log" class="space-y-2 max-h-64 overflow-y-auto"></div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Pattern from caching_strategies.txt §1.10</p>
+        <pre><code class="language-python"># Invalidate a specific memoized function
+# (removes its entry from the cache store)
+cache.delete_memoized(render_nav)
+
+# Invalidate for specific arguments
+# (useful for per-user or per-product memoize)
+cache.delete_memoized(get_user_profile, user_id=42)
+
+# When to invalidate:
+# - Admin saves a new nav item         → invalidate render_nav
+# - Product data updated in admin panel → invalidate render_featured
+# - User profile updated               → invalidate get_user_profile(user_id)
+
+# DO NOT use cache.clear() — too blunt.
+# cache.clear() nukes all cached items in the backend.
+# delete_memoized() targets only the function (+ args) you care about.
+
+# Pattern: invalidate on write (cache-aside)
+@app.route("/admin/nav/save", methods=["POST"])
+def save_nav_item():
+    db.save_nav(request.json)
+    cache.delete_memoized(render_nav)   # ← targeted
+    return jsonify({"ok": True})</code></pre>
+      </div>
+      <div class="bg-lime-950/30 border border-lime-800/40 rounded-xl p-4 text-xs text-lime-200 leading-relaxed">
+        <p class="font-semibold text-lime-300 mb-1">1% Tip — never cache CSRF tokens or session data</p>
+        Fragment caching stores rendered HTML. If that HTML contains a CSRF token,
+        session variable, or user identifier, every user who hits the cached version
+        could see or receive someone else's token — a serious security vulnerability.
+        Always render security-sensitive content outside the cached fragment.
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: CacheExtension                                            -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-code" class="tab-panel grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">Advanced: Custom Jinja2 Cache Tag</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          For the ultimate DX, register a custom
+          <code class="text-lime-300">{% raw %}{% cache timeout, "key" %}{% endraw %}</code>
+          block tag in Jinja2.
+          The template author no longer needs to know which template is cached —
+          they just wrap any block.
+        </p>
+
+        <div class="bg-slate-800/60 rounded-lg p-4">
+          <p class="text-xs text-slate-500 mb-2 uppercase tracking-wide text-[10px]">Template usage</p>
+          <pre class="text-xs"><code class="language-jinja2">{% raw %}{# Cache the nav fragment for 3600 seconds #}
+{% cache 3600, "global_nav" %}
+  &lt;nav&gt;
+    {% for item in nav_items %}
+      &lt;a href="{{ item.url }}"&gt;{{ item.name }}&lt;/a&gt;
+    {% endfor %}
+  &lt;/nav&gt;
+{% endcache %}
+
+{# Cache featured products 5 min #}
+{% cache 300, "featured_products" %}
+  {% for p in products %}
+    &lt;div class="card"&gt;{{ p.name }} — ${{ p.price }}&lt;/div&gt;
+  {% endfor %}
+{% endcache %}{% endraw %}</code></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Full CacheExtension — caching_strategies.txt §1.10</p>
+        <pre><code class="language-python">{% raw %}from jinja2 import nodes
+from jinja2.ext import Extension
+
+class CacheExtension(Extension):
+    """Custom Jinja2 {% cache timeout, "key" %}…{% endcache %} tag."""
+    tags = {"cache"}
+
+    def __init__(self, environment):
+        super().__init__(environment)
+        environment.extend(cache_instance=None)
+
+    def parse(self, parser):
+        lineno = next(parser.stream).lineno
+        # Parse: timeout, "key"
+        args = [parser.parse_expression()]
+        parser.stream.expect("comma")
+        args.append(parser.parse_expression())
+        body = parser.parse_statements(
+            ["name:endcache"], drop_needle=True
+        )
+        return nodes.CallBlock(
+            self.call_method("_cache_support", args),
+            [], [], body,
+        ).set_lineno(lineno)
+
+    def _cache_support(self, timeout, key, caller):
+        cache = self.environment.cache_instance
+        rv = cache.get(key)
+        if rv is None:
+            rv = caller()          # render the block
+            cache.set(key, rv, timeout=timeout)
+        return rv
+
+# Register on the Flask app:
+app.jinja_env.add_extension(CacheExtension)
+app.jinja_env.cache_instance = cache  # Flask-Caching object{% endraw %}</code></pre>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ── Tab switching ──────────────────────────────────────────────────────────
+function showTab(id) {
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.removeAttribute('data-active'));
+  document.getElementById('panel-' + id).classList.remove('hidden');
+  document.getElementById('tab-' + id).setAttribute('data-active', 'true');
+}
+showTab('assembly');
+
+function addLog(id, html) {
+  const el = document.getElementById(id);
+  if (el) el.insertAdjacentHTML('afterbegin', html);
+}
+
+// ── Assembly demo ─────────────────────────────────────────────────────────
+async function fetchAssembly() {
+  const t0 = performance.now();
+  const resp = await fetch('/api/demo/tfrag/assembly');
+  const data = await resp.json();
+  const wallMs = Math.round(performance.now() - t0);
+
+  const frags = data.fragments;
+  const tbody = document.getElementById('assembly-table');
+  tbody.innerHTML = Object.entries(frags).map(([name, f]) => {
+    const isHit = f.ms < 30;
+    const cls = isHit ? 'text-lime-400' : 'text-slate-300';
+    return `<tr class="border-b border-slate-800/50">
+      <td class="py-1.5 pr-3 text-slate-200 capitalize">${name}</td>
+      <td class="py-1.5 pr-3 text-slate-500">${f.ttl_seconds}s</td>
+      <td class="py-1.5 pr-3 text-slate-500 font-mono text-[10px]">${f.rendered_at?.slice(0, 19) || '—'}</td>
+      <td class="py-1.5 text-right font-semibold ${cls}">${f.ms}ms
+        ${isHit ? '<span class="tag-hit ml-1">HIT</span>' : '<span class="tag-net ml-1">MISS</span>'}
+      </td>
+    </tr>`;
+  }).join('');
+
+  document.getElementById('assembly-total').textContent = `${data.total_ms}ms wall`;
+}
+
+// ── Individual fragment demo ───────────────────────────────────────────────
+async function fetchFrag(name, logId = 'fragments-log') {
+  const t0 = performance.now();
+  const resp = await fetch(`/api/demo/tfrag/${name}`);
+  const data = await resp.json();
+  const ms = Math.round(performance.now() - t0);
+
+  const isHit = data.duration_ms < 30 && name !== 'hero';
+  addLog(logId,
+    `<div class="resp-card text-xs">
+      ${isHit ? '<span class="tag-hit">HIT</span>' : '<span class="tag-net">MISS</span>'}
+      <strong class="text-lime-300 ml-1 capitalize">${name}</strong>
+      — server: ${data.duration_ms}ms · wall: ${ms}ms
+      · rendered_at: ${(data.rendered_at || data.fetched_at || '').slice(11, 19)}
+    </div>`);
+}
+
+// ── Invalidation demo ─────────────────────────────────────────────────────
+async function invalidateFrag(name) {
+  const resp = await fetch(`/api/demo/tfrag/invalidate/${name}`, { method: 'POST' });
+  const data = await resp.json();
+  addLog('invalidate-log',
+    `<div class="resp-card text-xs">
+      <span class="tag-stale">INVALIDATED</span>
+      <strong class="text-orange-300 ml-1">${data.invalidated}</strong>
+      — ${data.note}
+    </div>`);
+}
+</script>
+{% endblock %}

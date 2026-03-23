@@ -1,0 +1,573 @@
+{% extends "base.html" %}
+{% block title %}1.6 JavaScript Memoization — Flask Caching Demo{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 sm:px-6 py-10">
+
+  <!-- ── Header ── -->
+  <div class="mb-8">
+    <p class="text-rose-400 text-sm font-semibold mb-1">Strategy 1.6</p>
+    <h1 class="text-3xl font-extrabold text-slate-50 mb-2">JavaScript Memoization</h1>
+    <p class="text-slate-400 leading-relaxed max-w-3xl">
+      Four client-side caching patterns that work entirely in the browser process:
+      <strong class="text-slate-200">Map-based memoize</strong> for pure functions,
+      <strong class="text-slate-200">request deduplication</strong> with in-flight promise sharing,
+      <strong class="text-slate-200">vanilla SWR</strong> (stale-while-revalidate), and
+      <strong class="text-slate-200">debouncing</strong> to prevent redundant computation on rapid input.
+    </p>
+  </div>
+
+  <!-- ── Tabs ── -->
+  <div class="mb-6 flex flex-wrap gap-2" role="tablist">
+    {% for tab in [("memo", "Memoize"), ("dedup", "Request Dedup"), ("swr", "Vanilla SWR"), ("debounce", "Debounce")] %}
+    <button role="tab"
+            onclick="showTab('{{ tab[0] }}')"
+            id="tab-{{ tab[0] }}"
+            class="tab-btn px-4 py-2 rounded-lg text-sm font-medium transition-colors
+                   border border-rose-800/50 text-slate-400 hover:text-slate-200
+                   data-[active=true]:bg-rose-900/60 data-[active=true]:text-rose-200
+                   data-[active=true]:border-rose-600">
+      {{ tab[1] }}
+    </button>
+    {% endfor %}
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: MEMOIZE                                                   -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-memo" class="tab-panel grid lg:grid-cols-2 gap-8">
+
+    <!-- Left: demo -->
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">Map-based Memoize</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          The server computes Fibonacci(n) with a 400ms artificial delay.
+          Client-side memoization stores results in a <code class="text-rose-300">Map</code>
+          keyed by <code class="text-rose-300">n</code>. Repeat calls with the same input
+          skip the network entirely.
+        </p>
+
+        <div class="flex items-center gap-3 mb-4">
+          <label class="text-xs text-slate-400">Fibonacci(</label>
+          <input id="fib-n" type="number" value="10" min="0" max="35"
+                 class="w-20 bg-slate-800 border border-slate-700 rounded px-2 py-1.5
+                        text-slate-200 text-sm focus:border-rose-500 focus:outline-none">
+          <label class="text-xs text-slate-400">)</label>
+        </div>
+
+        <div class="flex gap-3 mb-5 flex-wrap">
+          <button onclick="computeNoMemo()"
+                  class="px-4 py-2 bg-rose-800 hover:bg-rose-700 text-rose-100 rounded-lg text-sm font-medium transition-colors">
+            Compute (no cache)
+          </button>
+          <button onclick="computeWithMemo()"
+                  class="px-4 py-2 bg-rose-900/60 hover:bg-rose-800/60 border border-rose-700/50 text-rose-200 rounded-lg text-sm font-medium transition-colors">
+            Compute (with memo)
+          </button>
+          <button onclick="clearMemoCache()"
+                  class="px-3 py-2 text-slate-500 hover:text-slate-300 text-xs transition-colors">
+            Clear cache
+          </button>
+        </div>
+
+        <!-- Cache state display -->
+        <div class="mb-4 bg-slate-800/60 rounded-lg p-3 text-xs">
+          <p class="text-slate-500 mb-1 uppercase tracking-wide text-[10px]">Client-side cache (Map)</p>
+          <p id="memo-cache-state" class="text-slate-400 font-mono">empty</p>
+        </div>
+
+        <!-- Results log -->
+        <div id="memo-log" class="space-y-2 max-h-56 overflow-y-auto"></div>
+      </div>
+    </div>
+
+    <!-- Right: code + tip -->
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Pattern from caching_strategies.txt §1.6</p>
+        <pre><code class="language-javascript">// Map-based memoize — wraps any pure function
+function memoize(fn) {
+  const cache = new Map();
+  return function(...args) {
+    const key = JSON.stringify(args);
+    if (cache.has(key)) {
+      return cache.get(key);  // cache HIT — no work done
+    }
+    const result = fn.apply(this, args);
+    cache.set(key, result);
+    return result;
+  };
+}
+
+// Async variant for network calls
+function memoizeAsync(fn) {
+  const cache = new Map();
+  return async function(...args) {
+    const key = JSON.stringify(args);
+    if (cache.has(key)) return cache.get(key);
+    const result = await fn.apply(this, args);
+    cache.set(key, result);
+    return result;
+  };
+}
+
+const cachedFetch = memoizeAsync(async (n) => {
+  const resp = await fetch(`/api/demo/compute/${n}`);
+  return resp.json();
+});</code></pre>
+      </div>
+      <div class="bg-rose-950/30 border border-rose-800/40 rounded-xl p-4 text-xs text-rose-200 leading-relaxed">
+        <p class="font-semibold text-rose-300 mb-1">1% Tip — WeakMap for object arguments</p>
+        Use <code class="text-rose-300">WeakMap</code> when the cache key is an object reference.
+        Unlike <code class="text-rose-300">Map</code>, <code class="text-rose-300">WeakMap</code>
+        does not prevent garbage collection of its keys, so the cache entry disappears
+        automatically when the object is no longer referenced elsewhere. No memory leak.
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: REQUEST DEDUP                                              -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-dedup" class="tab-panel hidden grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">Request Deduplication</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          When multiple components request the same URL at the same time, an
+          <code class="text-rose-300">inflight</code> Map shares one in-flight promise
+          among all callers. Only <strong class="text-slate-200">one</strong> network
+          request is made; all callers receive the same resolved value.
+        </p>
+
+        <div class="flex gap-3 mb-5 flex-wrap">
+          <button onclick="runDedup()"
+                  class="px-4 py-2 bg-rose-800 hover:bg-rose-700 text-rose-100 rounded-lg text-sm font-medium transition-colors">
+            Fire 3 simultaneous requests
+          </button>
+          <button onclick="runNaive()"
+                  class="px-4 py-2 bg-rose-900/60 hover:bg-rose-800/60 border border-rose-700/50 text-rose-200 rounded-lg text-sm font-medium transition-colors">
+            Fire 3 naive (no dedup)
+          </button>
+        </div>
+
+        <!-- counters -->
+        <div class="grid grid-cols-2 gap-3 mb-4">
+          <div class="bg-slate-800/60 rounded-lg p-3 text-center">
+            <p class="text-xs text-slate-500 mb-1">Logical requests</p>
+            <p id="logical-count" class="text-2xl font-bold text-rose-300">0</p>
+          </div>
+          <div class="bg-slate-800/60 rounded-lg p-3 text-center">
+            <p class="text-xs text-slate-500 mb-1">Network requests</p>
+            <p id="network-count" class="text-2xl font-bold text-slate-300">0</p>
+          </div>
+        </div>
+
+        <div id="dedup-log" class="space-y-2 max-h-52 overflow-y-auto"></div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Pattern from caching_strategies.txt §1.6</p>
+        <pre><code class="language-javascript">// In-flight request deduplication
+const inflight = new Map();
+
+async function fetchDeduped(url) {
+  // If a request for this URL is already in flight,
+  // return the same promise — no extra network call
+  if (inflight.has(url)) {
+    return inflight.get(url);
+  }
+
+  const promise = fetch(url)
+    .then(r => r.json())
+    .finally(() => inflight.delete(url));
+
+  inflight.set(url, promise);
+  return promise;
+}
+
+// Three simultaneous callers → one network request
+const [a, b, c] = await Promise.all([
+  fetchDeduped('/api/demo/compute/10'),
+  fetchDeduped('/api/demo/compute/10'),
+  fetchDeduped('/api/demo/compute/10'),
+]);
+// a, b, c are all the same object reference</code></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: VANILLA SWR                                               -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-swr" class="tab-panel hidden grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">Vanilla SWR Pattern</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          Stale-While-Revalidate: serve cached data <em>immediately</em>, then silently fetch
+          fresh data in the background and update when it arrives. Zero perceived loading time.
+        </p>
+
+        <button onclick="triggerSWR()"
+                class="mb-5 px-4 py-2 bg-rose-800 hover:bg-rose-700 text-rose-100 rounded-lg text-sm font-medium transition-colors">
+          Request (SWR)
+        </button>
+
+        <div class="space-y-3">
+          <div class="bg-slate-800/60 rounded-lg p-3">
+            <p class="text-xs text-slate-500 mb-1 flex items-center gap-2">
+              <span class="tag-stale">STALE</span> Served immediately from JS cache
+            </p>
+            <p id="swr-stale" class="text-sm text-slate-300 font-mono">—</p>
+          </div>
+          <div class="bg-slate-800/60 rounded-lg p-3">
+            <p class="text-xs text-slate-500 mb-1 flex items-center gap-2">
+              <span class="tag-net">FRESH</span> Updated after background fetch (~400ms)
+            </p>
+            <p id="swr-fresh" class="text-sm text-slate-300 font-mono">—</p>
+          </div>
+        </div>
+
+        <div id="swr-log" class="mt-4 space-y-2 max-h-36 overflow-y-auto"></div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Pattern from caching_strategies.txt §1.6</p>
+        <pre><code class="language-javascript">// Vanilla SWR — no library required
+const swrCache = new Map();
+
+function fetchSWR(url, onUpdate) {
+  // Step 1: serve stale data instantly if available
+  const cached = swrCache.get(url);
+  if (cached) onUpdate(cached, /* isStale */ true);
+
+  // Step 2: always revalidate in the background
+  fetch(url)
+    .then(r => r.json())
+    .then(fresh => {
+      swrCache.set(url, fresh);
+      onUpdate(fresh, /* isStale */ false);  // DOM update with fresh data
+    });
+}
+
+// Usage
+fetchSWR('/api/data', (data, isStale) => {
+  document.getElementById('price').textContent = data.price;
+  document.getElementById('status').textContent =
+    isStale ? '(updating…)' : '(fresh)';
+});</code></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!-- TAB: DEBOUNCE                                                  -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <div id="panel-debounce" class="tab-panel hidden grid lg:grid-cols-2 gap-8">
+
+    <div class="space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-slate-200 font-semibold mb-1">Debounced Search</h2>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          Type in the box below. Without debounce, every keystroke fires a request.
+          With debounce (400ms), the request only fires 400ms after you stop typing.
+          The counter shows how many network calls each strategy would make.
+        </p>
+
+        <div class="space-y-3 mb-5">
+          <div>
+            <label class="text-xs text-slate-500 block mb-1">Search (debounced — 400ms)</label>
+            <input id="search-debounced" type="text" placeholder="cache, etag, cdn…"
+                   oninput="onDebouncedInput(this.value)"
+                   class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2
+                          text-slate-200 text-sm focus:border-rose-500 focus:outline-none">
+          </div>
+          <div>
+            <label class="text-xs text-slate-500 block mb-1">Search (no debounce — every keystroke)</label>
+            <input id="search-naive" type="text" placeholder="cache, etag, cdn…"
+                   oninput="onNaiveInput(this.value)"
+                   class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2
+                          text-slate-200 text-sm focus:border-slate-500 focus:outline-none">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 mb-4">
+          <div class="bg-slate-800/60 rounded-lg p-3 text-center">
+            <p class="text-xs text-slate-500 mb-1">Debounced calls</p>
+            <p id="debounce-count" class="text-2xl font-bold text-rose-300">0</p>
+          </div>
+          <div class="bg-slate-800/60 rounded-lg p-3 text-center">
+            <p class="text-xs text-slate-500 mb-1">Naive calls</p>
+            <p id="naive-count" class="text-2xl font-bold text-slate-400">0</p>
+          </div>
+        </div>
+
+        <div id="debounce-results" class="bg-slate-800/40 rounded-lg p-3 min-h-12 text-xs text-slate-400">
+          Results appear here after debounce fires…
+        </div>
+      </div>
+    </div>
+
+    <div class="space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <p class="text-xs text-slate-500 uppercase tracking-wide mb-3">Pattern from caching_strategies.txt §1.6</p>
+        <pre><code class="language-javascript">// Debounce — delays execution until input settles
+function debounce(fn, ms) {
+  let timer;
+  return function(...args) {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn.apply(this, args), ms);
+  };
+}
+
+// Usage: search fires once, 400ms after typing stops
+const debouncedSearch = debounce(async (query) => {
+  const resp = await fetch(
+    `/api/search?q=${encodeURIComponent(query)}`
+  );
+  const data = await resp.json();
+  renderResults(data.results);
+}, 400);
+
+searchInput.addEventListener('input', e => {
+  debouncedSearch(e.target.value);
+});
+
+// Without debounce: 10 keystrokes = 10 requests
+// With debounce:    10 keystrokes = 1 request (saved 9!)</code></pre>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ── Tab switching ──────────────────────────────────────────────────────────
+function showTab(id) {
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.removeAttribute('data-active'));
+  document.getElementById('panel-' + id).classList.remove('hidden');
+  document.getElementById('tab-' + id).setAttribute('data-active', 'true');
+}
+showTab('memo');
+
+// ── Helpers ───────────────────────────────────────────────────────────────
+function addLog(containerId, html) {
+  const el = document.getElementById(containerId);
+  el.insertAdjacentHTML('afterbegin', html);
+}
+
+function nowMs() { return new Date().toLocaleTimeString(); }
+
+// ── MEMOIZE demo ─────────────────────────────────────────────────────────
+const memoCache = new Map();
+
+function updateCacheDisplay() {
+  const state = document.getElementById('memo-cache-state');
+  if (memoCache.size === 0) { state.textContent = 'empty'; return; }
+  state.textContent = [...memoCache.entries()]
+    .map(([k, v]) => `fib(${k}) = ${v.result}`)
+    .join(' · ');
+}
+
+async function computeNoMemo() {
+  const n = parseInt(document.getElementById('fib-n').value, 10);
+  const t0 = performance.now();
+  addLog('memo-log', `<div class="resp-card text-xs"><span class="tag-net">NETWORK</span> Computing fib(${n})…</div>`);
+  const resp = await fetch(`/api/demo/compute/${n}`);
+  const data = await resp.json();
+  const ms = Math.round(performance.now() - t0);
+  addLog('memo-log',
+    `<div class="resp-card text-xs">
+      <span class="tag-net">NO CACHE</span>
+      fib(${n}) = <strong class="text-rose-300">${data.result}</strong>
+      <span class="text-slate-500 ml-2">${ms}ms (network)</span>
+    </div>`);
+}
+
+async function computeWithMemo() {
+  const n = parseInt(document.getElementById('fib-n').value, 10);
+  const t0 = performance.now();
+  if (memoCache.has(n)) {
+    const cached = memoCache.get(n);
+    const ms = Math.round(performance.now() - t0);
+    addLog('memo-log',
+      `<div class="resp-card text-xs">
+        <span class="tag-hit">CACHE HIT</span>
+        fib(${n}) = <strong class="text-rose-300">${cached.result}</strong>
+        <span class="text-slate-500 ml-2">${ms}ms (no network)</span>
+      </div>`);
+    return;
+  }
+  addLog('memo-log', `<div class="resp-card text-xs"><span class="tag-net">MISS</span> fib(${n}) not in cache, fetching…</div>`);
+  const resp = await fetch(`/api/demo/compute/${n}`);
+  const data = await resp.json();
+  const ms = Math.round(performance.now() - t0);
+  memoCache.set(n, data);
+  updateCacheDisplay();
+  addLog('memo-log',
+    `<div class="resp-card text-xs">
+      <span class="tag-miss">STORED</span>
+      fib(${n}) = <strong class="text-rose-300">${data.result}</strong>
+      <span class="text-slate-500 ml-2">${ms}ms — future calls instant</span>
+    </div>`);
+}
+
+function clearMemoCache() {
+  memoCache.clear();
+  updateCacheDisplay();
+  addLog('memo-log', `<div class="resp-card text-xs text-slate-500">Cache cleared at ${nowMs()}</div>`);
+}
+
+// ── REQUEST DEDUP demo ────────────────────────────────────────────────────
+const inflight = new Map();
+let logicalTotal = 0, networkTotal = 0;
+
+async function fetchDeduped(url, label) {
+  logicalTotal++;
+  document.getElementById('logical-count').textContent = logicalTotal;
+
+  if (inflight.has(url)) {
+    addLog('dedup-log',
+      `<div class="resp-card text-xs">
+        <span class="tag-hit">REUSED</span> ${label} — sharing in-flight promise
+      </div>`);
+    return inflight.get(url);
+  }
+
+  networkTotal++;
+  document.getElementById('network-count').textContent = networkTotal;
+  addLog('dedup-log',
+    `<div class="resp-card text-xs">
+      <span class="tag-net">NETWORK</span> ${label} — new request started
+    </div>`);
+
+  const promise = fetch(url).then(r => r.json()).finally(() => inflight.delete(url));
+  inflight.set(url, promise);
+  return promise;
+}
+
+async function runDedup() {
+  const url = '/api/demo/compute/7';
+  addLog('dedup-log', `<div class="resp-card text-xs text-slate-400">── With dedup (3 callers) ──</div>`);
+  const [a, b, c] = await Promise.all([
+    fetchDeduped(url, 'Caller A'),
+    fetchDeduped(url, 'Caller B'),
+    fetchDeduped(url, 'Caller C'),
+  ]);
+  addLog('dedup-log',
+    `<div class="resp-card text-xs">
+      <span class="tag-hit">DONE</span>
+      All 3 callers got result = <strong class="text-rose-300">${a.result}</strong>.
+      Same object: ${a === b && b === c}
+    </div>`);
+}
+
+async function runNaive() {
+  addLog('dedup-log', `<div class="resp-card text-xs text-slate-400">── Without dedup (3 callers) ──</div>`);
+  const url = '/api/demo/compute/7';
+  networkTotal += 3;
+  logicalTotal += 3;
+  document.getElementById('network-count').textContent = networkTotal;
+  document.getElementById('logical-count').textContent = logicalTotal;
+  addLog('dedup-log', `<div class="resp-card text-xs"><span class="tag-net">NETWORK</span> Caller A — new request</div>`);
+  addLog('dedup-log', `<div class="resp-card text-xs"><span class="tag-net">NETWORK</span> Caller B — new request</div>`);
+  addLog('dedup-log', `<div class="resp-card text-xs"><span class="tag-net">NETWORK</span> Caller C — new request</div>`);
+  const [a, b, c] = await Promise.all([
+    fetch(url).then(r => r.json()),
+    fetch(url).then(r => r.json()),
+    fetch(url).then(r => r.json()),
+  ]);
+  addLog('dedup-log',
+    `<div class="resp-card text-xs text-slate-400">
+      Wasted 2 identical network calls. Results equal but not same object.
+    </div>`);
+}
+
+// ── VANILLA SWR demo ──────────────────────────────────────────────────────
+const swrCache = new Map();
+
+function fetchSWR(url, onUpdate) {
+  const cached = swrCache.get(url);
+  if (cached) onUpdate(cached, true);
+  fetch(url).then(r => r.json()).then(fresh => {
+    swrCache.set(url, fresh);
+    onUpdate(fresh, false);
+  });
+}
+
+function triggerSWR() {
+  const url = '/api/demo/compute/12';
+  const staleEl = document.getElementById('swr-stale');
+  const freshEl = document.getElementById('swr-fresh');
+
+  staleEl.textContent = 'requesting…';
+  freshEl.textContent = 'fetching…';
+
+  fetchSWR(url, (data, isStale) => {
+    if (isStale) {
+      staleEl.textContent = `fib(12) = ${data.result}  [server_time: ${data.server_time}]`;
+      addLog('swr-log',
+        `<div class="resp-card text-xs">
+          <span class="tag-stale">STALE</span>
+          Served from JS cache instantly — server_time: ${data.server_time}
+        </div>`);
+    } else {
+      freshEl.textContent = `fib(12) = ${data.result}  [server_time: ${data.server_time}]`;
+      addLog('swr-log',
+        `<div class="resp-card text-xs">
+          <span class="tag-net">FRESH</span>
+          Background fetch complete — server_time: ${data.server_time}
+        </div>`);
+    }
+  });
+}
+
+// ── DEBOUNCE demo ─────────────────────────────────────────────────────────
+let debounceCount = 0, naiveCount = 0;
+
+function debounce(fn, ms) {
+  let timer;
+  return function(...args) {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn.apply(this, args), ms);
+  };
+}
+
+const debouncedSearch = debounce(async (q) => {
+  if (!q.trim()) return;
+  debounceCount++;
+  document.getElementById('debounce-count').textContent = debounceCount;
+  const resp = await fetch(`/api/demo/search-suggestions?q=${encodeURIComponent(q)}`);
+  const data = await resp.json();
+  const resultsEl = document.getElementById('debounce-results');
+  if (data.results.length === 0) {
+    resultsEl.innerHTML = `<span class="text-slate-500">No results for "${q}"</span>`;
+  } else {
+    resultsEl.innerHTML = data.results
+      .map(r => `<div class="text-rose-300">→ ${r}</div>`)
+      .join('');
+  }
+}, 400);
+
+function onDebouncedInput(val) {
+  debouncedSearch(val);
+}
+
+function onNaiveInput(val) {
+  if (!val.trim()) return;
+  naiveCount++;
+  document.getElementById('naive-count').textContent = naiveCount;
+  // Fire and discard — just counting calls
+  fetch(`/api/demo/search-suggestions?q=${encodeURIComponent(val)}`);
+}
+</script>
+{% endblock %}
